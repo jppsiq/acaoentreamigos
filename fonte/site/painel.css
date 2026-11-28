@@ -120,17 +120,60 @@ button.pt { padding: 0; }
 .teste-box { margin-top: 20px; border: 3px dashed #c48a00; border-radius: 18px; padding: 14px; background: repeating-linear-gradient(135deg, #fffbe6, #fffbe6 14px, #fff4c2 14px, #fff4c2 28px); }
 .faixa-teste { display: inline-block; background: #1b1b1b; color: var(--amarelo); font-weight: 800; letter-spacing: .15em; padding: 6px 12px; border-radius: 8px; }
 
-.sorteio-tela { position: fixed; inset: 0; z-index: 200; background: var(--verde); color: #fff; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 20px; }
-.sorteio-tela.teste { background: repeating-linear-gradient(135deg, #2b2b2b, #2b2b2b 30px, #333 30px, #333 60px); }
-.sorteio-tela .rot { font-family: 'Anton', sans-serif; font-weight: 400; text-transform: uppercase; font-size: clamp(26px, 7vw, 52px); }
-.sorteio-tela .sub { font-size: clamp(14px, 4vw, 22px); font-weight: 700; opacity: .9; margin-top: 6px; }
-.sorteio-tela .num { font-family: 'Anton', sans-serif; font-weight: 400; font-size: min(46vw, 300px); line-height: 1; margin: 24px 0; font-variant-numeric: tabular-nums; color: var(--amarelo); text-shadow: 0 6px 30px rgba(0,0,0,.25); }
-.sorteio-tela .num.girando { color: #fff; opacity: .9; }
-.sorteio-tela .num.final { animation: pop .6s ease-out; }
-@keyframes pop { 0% { transform: scale(.6); } 60% { transform: scale(1.12); } 100% { transform: scale(1); } }
-.sorteio-tela .faixa-teste { font-size: 18px; margin-bottom: 14px; }
-.sorteio-tela .rodape-s { font-size: 14px; opacity: .85; margin-bottom: 18px; }
+.sorteio-tela { position: fixed; inset: 0; z-index: 200; overflow: hidden; color: #fff; text-align: center;
+  background: radial-gradient(ellipse at 50% 110%, #12603a 0%, #0a3a24 35%, #061a2b 70%, #030a18 100%); }
+.sorteio-tela.teste { filter: saturate(.75); }
+.sort-ceu, .sort-fogos, .sort-frente, .sort-cena-box { position: absolute; inset: 0; }
+.sort-fogos, .sort-frente { width: 100%; height: 100%; pointer-events: none; }
+.sort-frente { z-index: 6; }
+.sort-cena-box { z-index: 2; pointer-events: none; }
+.sort-cena { position: absolute; left: 0; bottom: 0; width: 100%; height: 100%; }
+.sort-estrelas i { position: absolute; width: 3px; height: 3px; border-radius: 50%; background: #fff; opacity: .7; animation: piscar 3.5s ease-in-out infinite; }
+@keyframes piscar { 0%,100% { opacity: .15; } 50% { opacity: .9; } }
+.sort-lua { position: absolute; right: 9%; top: 8%; width: 9vmin; height: 9vmin; border-radius: 50%; background: radial-gradient(circle at 35% 35%, #fffbe6, #ffe9a3 60%, #e8c25c); box-shadow: 0 0 60px 14px rgba(255, 230, 150, .25); }
+.sort-ctrls { position: absolute; top: 14px; right: 14px; z-index: 8; display: flex; gap: 8px; }
+.sort-ctrl { width: 48px; height: 48px; border-radius: 50%; border: 1px solid rgba(255,255,255,.35); background: rgba(0,0,0,.35); color: #fff; font-size: 20px; }
+.sort-conteudo { position: relative; z-index: 5; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; padding: 3.5vh 20px 0; }
+.sort-marca b { display: block; font-family: 'Anton', sans-serif; font-weight: 400; font-size: clamp(22px, 3.6vh, 40px); color: var(--amarelo); letter-spacing: 1px; text-transform: uppercase; }
+.sort-marca small { display: block; letter-spacing: .4em; text-transform: uppercase; font-size: clamp(10px, 1.6vh, 16px); opacity: .85; margin-top: 2px; }
+.sorteio-tela .rot { font-family: 'Anton', sans-serif; font-weight: 400; text-transform: uppercase; font-size: clamp(30px, 7vh, 80px); margin-top: 1.6vh; text-shadow: 0 4px 24px rgba(0,0,0,.45); }
+.sorteio-tela .sub { font-size: clamp(15px, 2.6vh, 28px); font-weight: 700; opacity: .95; margin-top: .4vh; }
+.sort-painel { --alt: min(26vh, 30vw); margin-top: 3vh; padding: 1.2vh 3vw; border-radius: 28px; background: linear-gradient(180deg, rgba(0,0,0,.55), rgba(1,40,20,.7));
+  border: 4px solid var(--amarelo); box-shadow: 0 0 0 6px rgba(255,204,6,.18), 0 20px 60px rgba(0,0,0,.5), inset 0 0 40px rgba(0,0,0,.5); transition: box-shadow .6s, transform .6s; }
+.sort-painel .num.girando { display: flex; gap: 1.4vw; }
+.sort-reel { height: var(--alt); overflow: hidden; width: calc(var(--alt) * .58); position: relative;
+  -webkit-mask-image: linear-gradient(transparent, #000 22%, #000 78%, transparent); mask-image: linear-gradient(transparent, #000 22%, #000 78%, transparent); }
+.sort-strip { will-change: transform; }
+.sort-strip span { display: block; height: var(--alt); line-height: var(--alt); font-family: 'Anton', sans-serif; font-size: calc(var(--alt) * .92); color: #fff; font-variant-numeric: tabular-nums; }
+.sort-reel.parou { animation: parou .45s ease-out; }
+.sort-reel.parou span:last-child { color: var(--amarelo); text-shadow: 0 0 30px rgba(255,204,6,.6); }
+@keyframes parou { 0% { transform: translateY(-8%); } 60% { transform: translateY(3%); } 100% { transform: none; } }
+.sort-painel .num.final { font-family: 'Anton', sans-serif; font-weight: 400; font-size: calc(var(--alt) * .92); line-height: var(--alt); height: var(--alt); color: var(--amarelo); letter-spacing: 1.4vw;
+  text-shadow: 0 0 40px rgba(255,204,6,.75), 0 0 90px rgba(255,120,30,.45); animation: pop .8s cubic-bezier(.2,1.6,.4,1); font-variant-numeric: tabular-nums; }
+.sort-painel.ganhou { box-shadow: 0 0 0 10px rgba(255,204,6,.35), 0 0 120px 30px rgba(255,204,6,.35), inset 0 0 40px rgba(0,0,0,.4); }
+@keyframes pop { 0% { transform: scale(.4); opacity: 0; } 70% { transform: scale(1.12); opacity: 1; } 100% { transform: scale(1); } }
+.sort-status { margin-top: 2.2vh; font-size: clamp(16px, 2.8vh, 30px); font-weight: 700; opacity: .9; min-height: 1.4em; }
+.sort-status.final { font-family: 'Anton', sans-serif; font-weight: 400; text-transform: uppercase; letter-spacing: 2px; font-size: clamp(26px, 5vh, 56px); color: #fff;
+  background: linear-gradient(90deg, transparent, rgba(226,50,43,.85) 15%, rgba(226,50,43,.85) 85%, transparent); padding: .2em 2.4em; animation: pop .7s ease-out; opacity: 1; }
+.sort-nome { margin-top: 1.4vh; font-size: clamp(20px, 3.8vh, 42px); font-weight: 800; background: rgba(0,0,0,.45); padding: .3em 1em; border-radius: 14px; animation: pop .6s ease-out; }
+.sort-botoes { margin-top: 2.4vh; display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; position: relative; z-index: 7; }
+.sort-botoes .btn { min-width: 190px; }
+.sort-premio { position: absolute; z-index: 4; left: 3vw; top: 50%; transform: translateY(-50%) rotate(-4deg); width: min(19vw, 300px); background: #fff; border-radius: 18px; padding: 10px 10px 6px;
+  box-shadow: 0 18px 50px rgba(0,0,0,.5); color: var(--verde-esc); font-weight: 800; }
+.sort-premio img { width: 100%; border-radius: 10px; aspect-ratio: 4 / 3; object-fit: contain; background: #fff; }
+.sort-premio span { display: block; margin-top: 6px; text-transform: uppercase; font-size: 14px; letter-spacing: .08em; }
+@media (max-width: 900px) { .sort-premio { display: none; } }
+.sort-teste-marca { position: absolute; inset: 0; z-index: 3; display: flex; align-items: center; justify-content: center; font-family: 'Anton', sans-serif; font-size: 34vw;
+  color: rgba(255,255,255,.05); transform: rotate(-18deg); pointer-events: none; }
+.sorteio-tela .faixa-teste { font-size: 16px; margin-bottom: 8px; }
 .login .campo { text-align: left; }
 .ver-senha { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 700; margin: -2px 0 12px; text-align: left; }
 .ver-senha input { width: 20px; height: 20px; accent-color: var(--verde); }
 input[type=password] { width: 100%; min-height: 50px; border: 2px solid var(--linha); border-radius: 12px; padding: 10px 14px; background: #fff; font-size: 16px; }
+.ferr-botoes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.faixa-linha { display: grid; grid-template-columns: 1fr auto 1fr; gap: 8px; align-items: center; }
+.faixa-linha span { font-weight: 800; }
+.faixa-resumo { font-size: 14px; background: #f4f5f0; border-radius: 12px; padding: 10px 12px; margin: 10px 0 14px; }
+.tag { display: inline-block; font-size: 12px; font-weight: 800; padding: 2px 8px; border-radius: 99px; background: var(--verde-claro); color: var(--verde-esc); vertical-align: middle; margin-left: 6px; }
+.comp .faixas { font-size: 14px; font-weight: 700; color: var(--verde-esc); margin-top: 4px; }
+.comp .finais { font-size: 13px; color: var(--cinza); margin-top: 4px; }

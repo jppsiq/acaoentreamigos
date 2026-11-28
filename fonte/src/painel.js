@@ -4,6 +4,7 @@ import { getAuth, initializeAuth, inMemoryPersistence, onAuthStateChanged, signI
 import { doc, collection, query, orderBy, limit, onSnapshot, runTransaction, getDoc, getDocs, setDoc, deleteDoc, writeBatch } from 'firebase/firestore';
 import { app, db, RIFA, ST_NOME, pad, brl, fmtData, fmtDataHora, hojeISO, contar, el, randomInt, copiar, toast } from './common.js';
 import { firebaseConfig } from './firebase-config.js';
+import { animarSorteio } from './animacao.js';
 
 const auth = getAuth(app);
 const $ = (id) => document.getElementById(id);
@@ -28,9 +29,19 @@ const normaliza = (s) => (s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLo
 const pontoDe = (n) => S.points.get(n) || { status: 'D', v: 0 };
 const statusDe = (n) => (S.pub?.grid?.[n - 1]) || 'D';
 const prazo = () => S.pub?.staleDays || RIFA.prazoReservaInicial;
-const antigo = (p) => p.status === 'R' && p.reservedAt && Date.now() - p.reservedAt > prazo() * DIA;
+const antigo = (p) => p.status === 'R' && !p.pacote && p.reservedAt && Date.now() - p.reservedAt > prazo() * DIA;
 const fechado = () => !!S.pub?.salesClosed;
-const listaNums = (nums) => { const a = nums.map(P); return a.length <= 1 ? a.join('') : a.slice(0, -1).join(', ') + ' e ' + a[a.length - 1]; };
+// Lista de números com sequências compactadas: "041 a 050, 060 e 061"
+const listaNums = (nums) => {
+  const s = [...new Set(nums)].sort((a, b) => a - b); const partes = [];
+  for (let i = 0; i < s.length;) {
+    let j = i; while (j + 1 < s.length && s[j + 1] === s[j] + 1) j++;
+    if (j - i >= 2) partes.push(`${P(s[i])} a ${P(s[j])}`); else for (let t = i; t <= j; t++) partes.push(P(s[t]));
+    i = j + 1;
+  }
+  return partes.length <= 1 ? partes.join('') : partes.slice(0, -1).join(', ') + ' e ' + partes[partes.length - 1];
+};
+const mesmaPessoa = (a, b) => normaliza(a) === normaliza(b);
 function msgErro(e) {
   const c = e?.code || '';
   if (c === 'permission-denied') return 'Sem permissão para esta ação.';
@@ -237,6 +248,7 @@ function renderResumo() {
   $('porAdmin').replaceChildren(...chips);
   $('avisoFechado').classList.toggle('oculto', !fechado());
   $('btnSelecionar').classList.toggle('oculto', fechado());
+  $('btnFaixa').classList.toggle('oculto', fechado());
 }
 
 // ============ GRADE ============
@@ -255,7 +267,7 @@ function passaFiltro(n) {
   const b = S.busca.trim();
   if (!b) return true;
   if (/^\d+$/.test(b)) return String(n) === String(Number(b)) || P(n).includes(b);
-  return s !== 'D' && normaliza(p.buyer).includes(normaliza(b));
+  return s !== 'D' && (normaliza(p.buyer).includes(normaliza(b)) || normaliza(p.finalBuyer).includes(normaliza(b)));
 }
 
 function renderGrade() {
@@ -289,12 +301,12 @@ $('grade').addEventListener('click', (e) => {
 $('btnSelecionar').addEventListener('click', () => { S.selecionando ? sairSelecao() : entrarSelecao(); });
 function entrarSelecao() {
   S.selecionando = true; S.sel.clear();
-  $('btnSelecionar').textContent = 'Sair da seleção'; $('btnSelecionar').classList.replace('btn-claro', 'btn-amarelo');
+  $('btnSelecionar').textContent = 'Sair da seleção'; $('btnSelecionar').classList.replace('btn-claro', 'btn-amarelo'); $('btnFaixa').disabled = true;
   renderSel(); renderGrade();
 }
 function sairSelecao() {
   S.selecionando = false; S.sel.clear();
-  $('btnSelecionar').textContent = 'Selecionar vários números'; $('btnSelecionar').classList.replace('btn-amarelo', 'btn-claro');
+  $('btnSelecionar').textContent = 'Selecionar vários'; $('btnSelecionar').classList.replace('btn-amarelo', 'btn-claro'); $('btnFaixa').disabled = false;
   renderSel(); renderGrade();
 }
 function alternarSel(n) {
@@ -309,13 +321,53 @@ function renderSel() {
   if (!on) return;
   const nums = [...S.sel].sort((a, b) => a - b);
   $('selInfo').textContent = nums.length ? `${nums.length} selecionado${nums.length > 1 ? 's' : ''}: ${listaNums(nums)} · ${brl(nums.length * RIFA.preco)}` : 'Toque nos números para selecionar';
-  const temR = nums.some((n) => statusDe(n) === 'R');
-  $('selReservar').disabled = !nums.length || temR;
+  $('selReservar').disabled = !nums.length;
   $('selVender').disabled = !nums.length;
 }
 $('selLimpar').addEventListener('click', sairSelecao);
 $('selReservar').addEventListener('click', () => abrirLote([...S.sel], 'R'));
 $('selVender').addEventListener('click', () => abrirLote([...S.sel], 'V'));
+
+// ============ FAIXA DE NÚMEROS (pacote) ============
+const MAX_FAIXA = 200;
+$('btnFaixa').addEventListener('click', abrirFaixa);
+function abrirFaixa() {
+  if (fechado()) return;
+  const F = { acao: 'R' };
+  const de = el('input', { type: 'number', id: 'fxDe', inputmode: 'numeric', min: '1', max: String(S.pub.total), placeholder: 'De' });
+  const ate = el('input', { type: 'number', id: 'fxAte', inputmode: 'numeric', min: '1', max: String(S.pub.total), placeholder: 'Até' });
+  const resumo = el('div', { class: 'faixa-resumo', id: 'fxResumo', text: 'Informe o primeiro e o último número.' });
+  const seg = el('div', { class: 'segmento', style: 'grid-template-columns:1fr 1fr' },
+    el('button', { class: 'R ativo', dataset: { a: 'R' }, text: 'Reservar' }), el('button', { class: 'V', dataset: { a: 'V' }, text: 'Vender' }));
+  const continuar = el('button', { class: 'btn btn-verde btn-bloco', id: 'fxContinuar', disabled: true, text: 'Continuar' });
+  const calc = () => {
+    const a = Math.floor(Number(de.value)), b = Math.floor(Number(ate.value));
+    const tot = S.pub.total;
+    if (!a || !b) { resumo.textContent = 'Informe o primeiro e o último número.'; continuar.disabled = true; return null; }
+    if (a < 1 || b > tot || a > b) { resumo.textContent = `Use números de 1 a ${tot}, com o primeiro menor ou igual ao último.`; continuar.disabled = true; return null; }
+    if (b - a + 1 > MAX_FAIXA) { resumo.textContent = `No máximo ${MAX_FAIXA} números por vez.`; continuar.disabled = true; return null; }
+    const nums = []; for (let n = a; n <= b; n++) nums.push(n);
+    const D = nums.filter((n) => statusDe(n) === 'D').length, R = nums.filter((n) => statusDe(n) === 'R'), V = nums.filter((n) => statusDe(n) === 'V');
+    const donos = [...new Set(R.map((n) => pontoDe(n).buyer).filter(Boolean))];
+    resumo.textContent = `${nums.length} número${nums.length > 1 ? 's' : ''} (${listaNums(nums)}), ${brl(nums.length * RIFA.preco)}. ` +
+      `${D} disponíve${D === 1 ? 'l' : 'is'}` + (R.length ? `, ${R.length} reservado${R.length > 1 ? 's' : ''} (${donos.slice(0, 3).join(', ')}${donos.length > 3 ? '…' : ''})` : '') +
+      (V.length ? `, ${V.length} já vendido${V.length > 1 ? 's' : ''} (fica${V.length > 1 ? 'm' : ''} de fora)` : '') + '.';
+    continuar.disabled = V.length === nums.length;
+    return nums;
+  };
+  de.addEventListener('input', calc); ate.addEventListener('input', calc);
+  seg.addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; F.acao = b.dataset.a; seg.querySelectorAll('button').forEach((x) => x.classList.toggle('ativo', x === b)); });
+  continuar.addEventListener('click', () => { const nums = calc(); if (nums) abrirLote(nums, F.acao, { pacote: F.acao === 'R' }); });
+  S.ficha = null;
+  abrirFolha([
+    el('div', { class: 'folha-topo' }, el('h2', { text: 'Faixa de números' }), el('button', { class: 'fechar', 'aria-label': 'Fechar', text: '✕', onclick: fecharFolha })),
+    el('p', { class: 'ajuda', text: 'Reserve um pacote para alguém vender ou comprar (ex.: 41 a 50 para Fulano), ou registre a venda de uma série (ex.: 31 a 40 comprados por Sicrano).' }),
+    el('div', { class: 'faixa-linha' }, de, el('span', { text: 'até' }), ate),
+    seg, resumo, continuar,
+    el('button', { class: 'btn btn-claro btn-bloco', style: 'margin-top:8px', text: 'Cancelar', onclick: fecharFolha }),
+  ]);
+  setTimeout(() => de.focus(), 100);
+}
 
 // ============ FICHA (um ponto ou lote) ============
 function abrirFolha(conteudo) {
@@ -345,14 +397,19 @@ function abrirFicha(n) {
   S.ficha = { tipo: 'um', nums: [n], vs: new Map([[n, p.v || 0]]), original: s, alvo: s, pag: p.payMethod || 'pix' };
   montarFicha();
 }
-function abrirLote(nums, alvo) {
-  nums = nums.filter((n) => statusDe(n) !== 'V' || alvo === 'V').sort((a, b) => a - b);
-  if (!nums.length) return;
+function abrirLote(nums, alvo, opts = {}) {
+  const todos = [...new Set(nums)].sort((a, b) => a - b);
+  const vendidos = todos.filter((n) => statusDe(n) === 'V');
+  nums = todos.filter((n) => statusDe(n) !== 'V');
+  if (vendidos.length) toast(`${listaNums(vendidos)}: já vendido${vendidos.length > 1 ? 's' : ''}, fica${vendidos.length > 1 ? 'm' : ''} de fora.`);
+  if (!nums.length) return false;
   const vs = new Map(nums.map((n) => [n, pontoDe(n).v || 0]));
-  // Pré-preenche com o comprador de algum reservado, se houver
-  const ref = nums.map(pontoDe).find((p) => p.status === 'R' && p.buyer) || {};
-  S.ficha = { tipo: 'lote', nums, vs, alvo, pag: 'pix', pre: ref };
+  // Pré-preenche se todos os reservados são da mesma pessoa
+  const reservados = nums.map(pontoDe).filter((p) => p.status === 'R' && p.buyer);
+  const ref = reservados.length && reservados.every((p) => mesmaPessoa(p.buyer, reservados[0].buyer)) ? reservados[0] : {};
+  S.ficha = { tipo: 'lote', nums, vs, alvo, pag: 'pix', pre: ref, pacote: !!opts.pacote };
   montarFicha();
+  return true;
 }
 
 function montarFicha() {
@@ -362,7 +419,7 @@ function montarFicha() {
   const p = um ? pontoDe(n) : (f.pre || {});
   const ro = fechado();
   const topo = el('div', { class: 'folha-topo' },
-    el('div', {}, el('h2', { text: um ? `Ponto ${P(n)}` : (f.alvo === 'R' ? 'Reservar números' : 'Vender números') }),
+    el('div', {}, el('h2', { text: um ? `Ponto ${P(n)}` : (f.alvo === 'R' ? (f.pacote ? 'Reservar faixa' : 'Reservar números') : 'Vender números') }),
       um ? el('span', { class: 'badge ' + f.original, id: 'fBadge', text: ST_NOME[f.original] }) : null),
     el('button', { class: 'fechar', 'aria-label': 'Fechar', text: '✕', onclick: () => !S.salvando && fecharFolha() }));
   const partes = [topo, el('div', { id: 'fConflito' })];
@@ -376,16 +433,26 @@ function montarFicha() {
     }
     partes.push(seg);
   } else {
-    partes.push(el('div', { class: 'numeros-lote' }, ...f.nums.map((x) => el('span', { text: P(x) }))));
+    partes.push(f.nums.length > 16
+      ? el('div', { class: 'numeros-lote' }, el('span', { text: listaNums(f.nums) }))
+      : el('div', { class: 'numeros-lote' }, ...f.nums.map((x) => el('span', { text: P(x) }))));
+    const outros = f.nums.filter((x) => statusDe(x) === 'R' && pontoDe(x).buyer && !mesmaPessoa(pontoDe(x).buyer, f.pre?.buyer || ''));
+    if (outros.length) partes.push(el('p', { class: 'ajuda', text: `${outros.length} destes números já estão reservados para outra pessoa. Ao salvar, eles passam para o nome abaixo.` }));
+    if (f.pacote && f.alvo === 'R') partes.push(el('p', { class: 'ajuda', text: 'Reserva em pacote: a pessoa fica responsável por vender ou comprar estes números. Pacotes não aparecem como "reserva antiga".' }));
     partes.push(el('div', { class: 'total-lote', text: `${f.nums.length} número${f.nums.length > 1 ? 's' : ''} · ${brl(f.nums.length * RIFA.preco)}` }));
   }
 
   const dados = el('div', { id: 'fDados' },
-    el('div', { class: 'campo' }, el('label', { for: 'fNome' }, 'Nome do comprador ', el('em', { text: '*' })),
-      el('input', { type: 'text', id: 'fNome', autocomplete: 'off', autocapitalize: 'words', disabled: ro, value: p.buyer || '' }), el('div', { class: 'erro-campo', id: 'fNomeErro' })),
+    el('div', { class: 'campo' }, el('label', { for: 'fNome' }, 'Responsável ou comprador ', el('em', { text: '*' })),
+      el('input', { type: 'text', id: 'fNome', autocomplete: 'off', autocapitalize: 'words', disabled: ro, value: p.buyer || '', list: 'listaNomes' }),
+      el('div', { class: 'ajuda', style: 'margin:4px 0 0', text: 'Quem ficou com o número: o membro que vai vender ou quem comprou.' }),
+      el('div', { class: 'erro-campo', id: 'fNomeErro' })),
+    el('div', { class: 'campo' }, el('label', { for: 'fFinal', text: 'Vendido para (opcional)' }),
+      el('input', { type: 'text', id: 'fFinal', autocomplete: 'off', autocapitalize: 'words', disabled: ro, value: um ? (p.finalBuyer || '') : '',
+        placeholder: um ? 'Se o responsável vendeu para outra pessoa' : 'Em branco: mantém o que já estava anotado' })),
     el('div', { class: 'campo' }, el('label', { for: 'fTel', text: 'Telefone / WhatsApp' }),
       el('input', { type: 'tel', id: 'fTel', inputmode: 'tel', autocomplete: 'off', placeholder: '(85) 9 0000-0000', disabled: ro, value: p.phone || '' })),
-    el('div', { class: 'campo' }, el('label', { for: 'fVend', text: 'Quem vendeu' }), opcoesVendedora(p.seller || S.user.uid)),
+    el('div', { class: 'campo' }, el('label', { for: 'fVend', text: 'Quem registrou a venda (organizadora)' }), opcoesVendedora(p.seller || S.user.uid)),
     el('div', { id: 'fPagamento' },
       el('div', { class: 'campo' }, el('label', { text: 'Forma de pagamento' }),
         el('div', { class: 'opcoes2', id: 'fPag' },
@@ -397,6 +464,8 @@ function montarFicha() {
   );
   if (ro) dados.querySelector('#fVend').disabled = true;
   partes.push(dados);
+  const nomes = [...new Set([...S.points.values()].filter((x) => x.buyer && x.status !== 'D').map((x) => x.buyer))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  partes.push(el('datalist', { id: 'listaNomes' }, ...nomes.map((x) => el('option', { value: x }))));
   partes.push(el('div', { class: 'meta', id: 'fMeta' }));
   const acoes = el('div', { class: 'acoes' },
     ro ? null : el('button', { class: 'btn btn-verde btn-bloco', id: 'fSalvar', onclick: salvarFicha }, 'Salvar'),
@@ -443,6 +512,8 @@ function atualizarMetaFicha() {
     const dias = Math.floor((Date.now() - p.reservedAt) / DIA);
     linhas.push(`Reservado em ${fmtDataHora(p.reservedAt)} (${dias === 0 ? 'hoje' : dias === 1 ? 'há 1 dia' : `há ${dias} dias`}).`);
   }
+  if (p.status !== 'D' && p.grupo) linhas.push(`Grupo: ${p.grupo}.`);
+  if (p.status === 'R' && p.pacote) linhas.push('Reserva em pacote.');
   if (p.status === 'V' && p.soldAt) linhas.push(`Venda registrada em ${fmtDataHora(p.soldAt)}.`);
   if (p.updatedAt) linhas.push(`Última alteração: ${nomeAdmin(p.updatedBy, p.updatedByName)}, ${fmtDataHora(p.updatedAt)}.`);
   meta.textContent = linhas.join(' ') || 'Nenhuma alteração registrada ainda.';
@@ -490,16 +561,26 @@ async function salvarFicha() {
   const alvo = f.alvo;
   const dados = {
     buyer: ($('fNome').value || '').trim().replace(/\s+/g, ' '),
+    finalBuyer: ($('fFinal').value || '').trim().replace(/\s+/g, ' '),
     phone: ($('fTel').value || '').trim(),
     seller: $('fVend').value || S.user.uid,
     payMethod: f.pag, payDate: $('fData').value || hojeISO(),
     obs: ($('fObs').value || '').trim(),
   };
-  if (alvo !== 'D' && !dados.buyer) { $('fNomeErro').textContent = 'Informe o nome do comprador.'; $('fNome').focus(); return; }
+  // Se outra pessoa já mexeu nestes pontos, nem tenta: mostra o aviso
+  const jaMudados = f.nums.filter((n) => (pontoDe(n).v || 0) !== f.vs.get(n));
+  if (jaMudados.length) { mostrarConflito(jaMudados); return; }
+  if (alvo !== 'D' && !dados.buyer) { $('fNomeErro').textContent = 'Informe o nome do responsável ou comprador.'; $('fNome').focus(); return; }
   $('fNomeErro').textContent = '';
   const desfazVenda = f.nums.filter((n) => statusDe(n) === 'V' && alvo !== 'V');
   if (desfazVenda.length) {
     const ok = await confirmar('Tem certeza?', `Isso desfaz uma venda (${listaNums(desfazVenda)}). O valor sai do total arrecadado.`, 'Sim, desfazer a venda');
+    if (!ok) return;
+  }
+  const transferidos = alvo !== 'D' ? f.nums.filter((n) => statusDe(n) === 'R' && pontoDe(n).buyer && !mesmaPessoa(pontoDe(n).buyer, dados.buyer)) : [];
+  if (transferidos.length) {
+    const donos = [...new Set(transferidos.map((n) => pontoDe(n).buyer))];
+    const ok = await confirmar('Transferir reserva?', `${listaNums(transferidos)} ${transferidos.length > 1 ? 'estavam reservados' : 'estava reservado'} para ${donos.slice(0, 3).join(', ')}${donos.length > 3 ? ' e outros' : ''}. ${alvo === 'V' ? 'A venda será registrada' : 'A reserva passa'} para ${dados.buyer}.`, 'Sim, transferir', false);
     if (!ok) return;
   }
   if (um && alvo === 'D' && f.original === 'R') {
@@ -510,14 +591,14 @@ async function salvarFicha() {
   if (um) {
     const p = pontoDe(f.nums[0]);
     const igual = alvo === (p.status || 'D') && (alvo === 'D' || (
-      dados.buyer === (p.buyer || '') && dados.phone === (p.phone || '') && dados.seller === (p.seller || '') && dados.obs === (p.obs || '') &&
+      dados.buyer === (p.buyer || '') && dados.finalBuyer === (p.finalBuyer || '') && dados.phone === (p.phone || '') && dados.seller === (p.seller || '') && dados.obs === (p.obs || '') &&
       (alvo !== 'V' || (dados.payMethod === p.payMethod && dados.payDate === p.payDate))));
     if (igual) { fecharFolha(); return; }
   }
   S.salvando = true;
   const btn = $('fSalvar'); const txt = btn.textContent; btn.disabled = true; btn.textContent = 'Salvando…';
   try {
-    await aplicar(f.nums, alvo, dados, f.vs);
+    await aplicar(f.nums, alvo, dados, f.vs, { lote: !um, pacote: f.pacote });
     toast(alvo === 'V' ? 'Venda registrada!' : alvo === 'R' ? 'Reserva registrada!' : 'Ponto liberado.');
     S.salvando = false;
     if (um) fecharFolha();
@@ -530,7 +611,7 @@ async function salvarFicha() {
   }
 }
 
-async function aplicar(nums, alvo, dados, vs) {
+async function aplicar(nums, alvo, dados, vs, opts = {}) {
   const uid = S.user.uid; const byName = S.admin.name || '';
   await runTransaction(db, async (tx) => {
     const sRef = doc(db, 'public', 'state');
@@ -540,7 +621,8 @@ async function aplicar(nums, alvo, dados, vs) {
     if (st.salesClosed) throw new Erro('fechado', 'As vendas já foram encerradas. Nenhum ponto pode mudar.');
     const refs = nums.map((n) => doc(db, 'points', k(n)));
     const atuais = [];
-    for (const r of refs) { const sn = await tx.get(r); atuais.push(sn.exists() ? sn.data() : { status: 'D', v: 0 }); }
+    const snaps = await Promise.all(refs.map((r) => tx.get(r)));
+    snaps.forEach((sn) => atuais.push(sn.exists() ? sn.data() : { status: 'D', v: 0 }));
     const conflitos = nums.filter((n, i) => (atuais[i].v || 0) !== vs.get(n));
     if (conflitos.length) throw new Erro('conflito', 'Alterado por outra pessoa', conflitos);
     for (const n of nums) if (n > st.total) throw new Erro('fora', `O número ${P(n)} não existe mais.`);
@@ -548,12 +630,17 @@ async function aplicar(nums, alvo, dados, vs) {
     const agora = Date.now();
     nums.forEach((n, i) => {
       const cur = atuais[i]; const de = cur.status || 'D';
+      const mesmo = de !== 'D' && mesmaPessoa(cur.buyer, dados.buyer);
+      // Em lote, campos opcionais em branco mantêm o que já estava anotado para a mesma pessoa
+      const manter = (campo) => (opts.lote && !dados[campo] && mesmo ? (cur[campo] || '') : dados[campo]);
+      const pacote = alvo === 'R' ? (opts.pacote ? true : (mesmo && de === 'R' ? !!cur.pacote : false)) : false;
       const novo = alvo === 'D'
         ? { status: 'D', v: (cur.v || 0) + 1, updatedAt: agora, updatedBy: uid, updatedByName: byName }
         : {
-          status: alvo, buyer: dados.buyer, phone: dados.phone, seller: dados.seller, sellerName: nomeAdmin(dados.seller, ''), obs: dados.obs,
+          status: alvo, buyer: dados.buyer, finalBuyer: manter('finalBuyer'), phone: manter('phone'), seller: dados.seller, sellerName: nomeAdmin(dados.seller, ''), obs: manter('obs'),
+          grupo: mesmo ? (cur.grupo || '') : '', pacote,
           payMethod: alvo === 'V' ? dados.payMethod : '', payDate: alvo === 'V' ? dados.payDate : '',
-          reservedAt: alvo === 'R' ? (de === 'R' && cur.reservedAt ? cur.reservedAt : agora) : (cur.reservedAt || null),
+          reservedAt: alvo === 'R' ? (de === 'R' && mesmo && cur.reservedAt ? cur.reservedAt : agora) : (cur.reservedAt || null),
           soldAt: alvo === 'V' ? (de === 'V' && cur.soldAt ? cur.soldAt : agora) : null,
           v: (cur.v || 0) + 1, updatedAt: agora, updatedBy: uid, updatedByName: byName,
         };
@@ -611,25 +698,40 @@ function grupos() {
   for (const [n, p] of S.points) {
     if (p.status === 'D' || statusDe(n) !== p.status) continue;
     const chave = normaliza(p.buyer);
-    if (!g.has(chave)) g.set(chave, { nome: p.buyer, tel: '', nums: [] });
+    if (!g.has(chave)) g.set(chave, { nome: p.buyer, tel: '', grupo: '', nums: [], finais: new Set() });
     const it = g.get(chave);
     if (!it.tel && p.phone) it.tel = p.phone;
+    if (!it.grupo && p.grupo) it.grupo = p.grupo;
+    if (p.finalBuyer) it.finais.add(p.finalBuyer);
     it.nums.push(n);
   }
-  return [...g.values()].map((x) => ({ ...x, nums: x.nums.sort((a, b) => a - b) })).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+  return [...g.values()].map((x) => {
+    const nums = x.nums.sort((a, b) => a - b);
+    const nV = nums.filter((n) => statusDe(n) === 'V').length;
+    return { ...x, nums, situacao: nV === nums.length ? 'Pago' : nV ? 'Parcial' : 'Pendente' };
+  }).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
 }
+let filtroComp = 'todos';
 function renderCompradores() {
   if (!S.pub) return;
   const b = normaliza($('buscaComp').value);
-  const lista = grupos().filter((x) => !b || normaliza(x.nome).includes(b) || (x.tel || '').replace(/\D/g, '').includes(b.replace(/\D/g, '') || '§'));
-  if (!lista.length) { $('listaComp').replaceChildren(el('p', { class: 'ajuda', text: 'Nenhum comprador ainda.' })); return; }
-  $('listaComp').replaceChildren(...lista.map((c) => {
+  const todos = grupos();
+  const cont = { Pago: 0, Parcial: 0, Pendente: 0 }; todos.forEach((x) => cont[x.situacao]++);
+  const chips = el('div', { class: 'chips', style: 'margin:10px 0 4px' }, ...[['todos', `Todos (${todos.length})`], ['Pendente', `Pendentes (${cont.Pendente})`], ['Parcial', `Parciais (${cont.Parcial})`], ['Pago', `Pagos (${cont.Pago})`]]
+    .map(([v, t]) => el('button', { class: filtroComp === v ? 'ativo' : '', text: t, onclick: () => { filtroComp = v; renderCompradores(); } })));
+  const lista = todos.filter((x) => (filtroComp === 'todos' || x.situacao === filtroComp) &&
+    (!b || normaliza(x.nome).includes(b) || [...x.finais].some((f) => normaliza(f).includes(b)) || (x.tel || '').replace(/\D/g, '').includes(b.replace(/\D/g, '') || '§')));
+  if (!lista.length) { $('listaComp').replaceChildren(chips, el('p', { class: 'ajuda', text: todos.length ? 'Ninguém nesse filtro.' : 'Nenhum comprador ainda.' })); return; }
+  $('listaComp').replaceChildren(chips, ...lista.map((c) => {
     const R = c.nums.filter((n) => statusDe(n) === 'R');
     const V = c.nums.filter((n) => statusDe(n) === 'V');
     const tel = telefoneWhats(c.tel);
+    const corSit = c.situacao === 'Pago' ? 'V' : c.situacao === 'Parcial' ? 'R' : '';
     return el('div', { class: 'comp' },
-      el('h3', { text: c.nome }),
+      el('h3', {}, c.nome, c.grupo ? el('span', { class: 'tag', text: c.grupo }) : null, el('span', { class: 'badge ' + corSit, style: 'margin-left:6px;font-size:11px', text: c.situacao })),
       el('div', { class: 'tel', text: c.tel || 'Sem telefone' }),
+      el('div', { class: 'faixas', text: `Números: ${listaNums(c.nums)}` }),
+      c.finais.size ? el('div', { class: 'finais', text: `Vendido para: ${[...c.finais].join(', ')}` }) : null,
       el('div', { class: 'nums' }, ...c.nums.map((n) => el('button', {
         class: statusDe(n) + (antigo(pontoDe(n)) ? ' antigo' : ''), text: P(n), 'aria-label': `${P(n)} ${ST_NOME[statusDe(n)]}`, onclick: () => abrirFicha(n),
       }))),
@@ -685,8 +787,9 @@ function renderSorteio() {
     const bloco = (chave, rotulo, premio) => {
       const r = res[chave]; const d = S.draws[chave];
       if (r) return el('div', { class: 'resultado' }, el('div', { style: 'font-weight:800', text: `${rotulo}: ${premio}` }), el('b', { text: P(r.number) }),
+        nomeGanhador(r.number) ? el('div', { style: 'font-weight:800;font-size:18px', text: nomeGanhador(r.number) }) : null,
         el('div', { style: 'font-size:13px', text: `Sorteado em ${fmtDataHora(r.at)}${d ? ' por ' + (d.byName || nomeAdmin(d.by)) : ''}, entre ${d?.count ?? '?'} números.` }),
-        el('button', { class: 'btn btn-claro btn-peq', style: 'margin-top:8px', text: 'Mostrar em tela cheia', onclick: () => animar({ nums: [r.number], vencedor: r.number, rotulo, premio, teste: false, rapido: true }) }));
+        el('button', { class: 'btn btn-claro btn-peq', style: 'margin-top:8px', text: 'Mostrar em tela cheia', onclick: () => animar({ nums: [r.number], vencedor: r.number, rotulo, premio, teste: false, rapido: true, chave }) }));
       return null;
     };
     partes.push(bloco('first', '1º prêmio', RIFA.premio1) || el('button', { class: 'btn btn-verde btn-bloco btn-sortear', text: 'Sortear 1º prêmio (drone)', onclick: () => sortear('first') }));
@@ -739,7 +842,7 @@ async function sortear(chave) {
       tx.set(doc(collection(db, 'log')), { at: agora, by: S.user.uid, byName: S.admin.name, type: 'draw', detail: `Sorteio do ${rotulo}: número ${P(vencedor)} (entre ${cands.length})` });
     });
   } catch (e) { toast(msgErro(e), 'erro'); return; }
-  animar({ nums: cands, vencedor, rotulo, premio, teste: false });
+  animar({ nums: cands, vencedor, rotulo, premio, teste: false, chave });
 }
 
 // Modo teste: não grava nada
@@ -753,7 +856,7 @@ function renderTeste() {
   const btn = (chave, txt) => el('button', { class: 'btn btn-amarelo btn-bloco', style: 'margin-top:8px', text: txt, onclick: () => {
     const lista = cands.filter((n) => !(chave === 'second' && T.first === n));
     const v = lista[randomInt(lista.length)]; T[chave] = v;
-    animar({ nums: lista, vencedor: v, rotulo: chave === 'first' ? '1º prêmio' : '2º prêmio', premio: chave === 'first' ? RIFA.premio1 : RIFA.premio2, teste: true });
+    animar({ nums: lista, vencedor: v, rotulo: chave === 'first' ? '1º prêmio' : '2º prêmio', premio: chave === 'first' ? RIFA.premio1 : RIFA.premio2, teste: true, chave });
     renderTeste();
   } });
   partes.push(btn('first', 'Testar sorteio do 1º prêmio'));
@@ -765,32 +868,17 @@ function renderTeste() {
   box.replaceChildren(...partes);
 }
 
-function animar({ nums, vencedor, rotulo, premio, teste, rapido }) {
-  const tela = $('sorteioTela');
-  const numEl = el('div', { class: 'num girando', text: P(nums[0]) });
-  const rod = el('div', { class: 'rodape-s', text: rapido ? '' : `Sorteando entre ${nums.length} números…` });
-  const fechar = el('button', { class: 'btn btn-amarelo oculto', style: 'min-width:200px', text: 'Fechar', onclick: () => { tela.classList.add('oculto'); tela.replaceChildren(); } });
-  tela.className = 'sorteio-tela' + (teste ? ' teste' : '');
-  tela.replaceChildren(...[
-    teste ? el('div', { class: 'faixa-teste', text: 'MODO TESTE · NÃO VALE' }) : null,
-    el('div', { class: 'rot', text: `Sorteio do ${rotulo}` }), el('div', { class: 'sub', text: premio }),
-    numEl, rod, fechar].filter(Boolean));
-  const fim = () => {
-    numEl.textContent = P(vencedor); numEl.className = 'num final';
-    rod.textContent = teste ? 'Resultado de teste. Nada foi gravado.' : `Número sorteado! Registrado em ${fmtDataHora(Date.now())}.`;
-    fechar.classList.remove('oculto');
-  };
-  if (rapido || nums.length < 2) { fim(); return; }
-  const duracao = 4500; const ini = performance.now();
-  let ultimo = 0;
-  const passo = (t) => {
-    const prog = (t - ini) / duracao;
-    if (prog >= 1) { fim(); return; }
-    const intervalo = 45 + 380 * prog * prog; // desacelera
-    if (t - ultimo >= intervalo) { ultimo = t; numEl.textContent = P(nums[randomInt(nums.length)]); }
-    requestAnimationFrame(passo);
-  };
-  requestAnimationFrame(passo);
+function nomeGanhador(n) {
+  const p = pontoDe(n);
+  if (!p.buyer || p.status === 'D') return '';
+  return p.finalBuyer && !mesmaPessoa(p.finalBuyer, p.buyer) ? `${p.finalBuyer} (pelo ${p.buyer})` : p.buyer;
+}
+function animar({ nums, vencedor, rotulo, premio, teste, rapido, chave }) {
+  animarSorteio({
+    tela: $('sorteioTela'), nums, vencedor, largura: Math.max(3, String(S.pub?.total || 350).length), rotulo, premio, teste, rapido,
+    imgPremio: chave === 'second' ? '../img/kit-pedras.webp' : '../img/drone.webp',
+    nomeGanhador: nomeGanhador(vencedor),
+  });
 }
 
 // ============ AJUSTES ============
@@ -938,10 +1026,10 @@ function baixar(nome, conteudo) {
 }
 const carimbo = () => { const d = new Date(); return `${hojeISO()}_${String(d.getHours()).padStart(2, '0')}h${String(d.getMinutes()).padStart(2, '0')}`; };
 $('csvPontos').addEventListener('click', () => {
-  const L = [['Número', 'Status', 'Comprador', 'Telefone', 'Quem vendeu', 'Forma de pagamento', 'Data do pagamento', 'Reservado em', 'Venda registrada em', 'Observações', 'Última alteração', 'Alterado por']];
+  const L = [['Número', 'Status', 'Responsável ou comprador', 'Grupo', 'Vendido para', 'Telefone', 'Registrado por', 'Forma de pagamento', 'Data do pagamento', 'Reservado em', 'Venda registrada em', 'Observações', 'Última alteração', 'Alterado por']];
   for (let n = 1; n <= S.pub.total; n++) {
     const s = statusDe(n); const p = pontoDe(n); const ocupado = s !== 'D';
-    L.push([P(n), ST_NOME[s], ocupado ? p.buyer : '', ocupado ? p.phone : '', ocupado && p.seller ? nomeAdmin(p.seller, p.sellerName) : '',
+    L.push([P(n), ST_NOME[s], ocupado ? p.buyer : '', ocupado ? (p.grupo || '') : '', ocupado ? (p.finalBuyer || '') : '', ocupado ? p.phone : '', ocupado && p.seller ? nomeAdmin(p.seller, p.sellerName) : '',
       s === 'V' ? (p.payMethod === 'dinheiro' ? 'Dinheiro' : 'PIX') : '', s === 'V' ? fmtData(p.payDate) : '',
       s === 'R' ? fmtDataHora(p.reservedAt) : '', s === 'V' ? fmtDataHora(p.soldAt) : '', ocupado ? p.obs : '',
       fmtDataHora(p.updatedAt), p.updatedBy ? nomeAdmin(p.updatedBy, p.updatedByName) : '']);
@@ -961,3 +1049,46 @@ $('csvLog').addEventListener('click', async () => {
 
 // atualiza destaques de reserva antiga de hora em hora
 setInterval(() => { if (S.pub) { renderResumo(); renderGrade(); } }, 3600000);
+
+// ============ IMPORTAÇÃO DA DISTRIBUIÇÃO (planilha) ============
+// Usada uma vez pelo responsável. Os nomes chegam como parâmetro e vão direto para o banco protegido.
+window.rifaImportarDistribuicao = async (lista) => {
+  if (!S.admin || S.admin.role !== 'owner') throw new Error('Só o responsável pode importar.');
+  if (fechado()) throw new Error('Vendas encerradas.');
+  const maxN = Math.max(...lista.map((x) => x.ate));
+  if (maxN > S.pub.total) throw new Error(`A rifa tem ${S.pub.total} pontos, a planilha vai até ${maxN}.`);
+  const ocupados = []; lista.forEach((x) => { for (let n = x.de; n <= x.ate; n++) if (statusDe(n) !== 'D') ocupados.push(n); });
+  if (ocupados.length) throw new Error(`Já ocupados: ${listaNums(ocupados)}`);
+  const uid = S.user.uid, byName = S.admin.name || '';
+  // lotes de até ~60 números por transação
+  const lotes = []; let atual = [], qtd = 0;
+  for (const x of lista) { const q = x.ate - x.de + 1; if (qtd + q > 60 && atual.length) { lotes.push(atual); atual = []; qtd = 0; } atual.push(x); qtd += q; }
+  if (atual.length) lotes.push(atual);
+  let feitos = 0;
+  for (const lote of lotes) {
+    await runTransaction(db, async (tx) => {
+      const sRef = doc(db, 'public', 'state');
+      const st = (await tx.get(sRef)).data();
+      if (st.salesClosed) throw new Error('Vendas encerradas.');
+      const nums = []; lote.forEach((x) => { for (let n = x.de; n <= x.ate; n++) nums.push([n, x]); });
+      const snaps = await Promise.all(nums.map(([n]) => tx.get(doc(db, 'points', k(n)))));
+      const grid = st.grid.split('');
+      const agora = Date.now();
+      nums.forEach(([n, x], i) => {
+        const cur = snaps[i].exists() ? snaps[i].data() : { status: 'D', v: 0 };
+        if ((cur.status || 'D') !== 'D' || grid[n - 1] !== 'D') throw new Error(`O ponto ${P(n)} não está disponível.`);
+        tx.set(doc(db, 'points', k(n)), {
+          status: 'R', buyer: x.nome, finalBuyer: '', phone: '', obs: '', grupo: x.grau || '', pacote: true,
+          seller: uid, sellerName: byName, payMethod: '', payDate: '', reservedAt: agora, soldAt: null,
+          v: (cur.v || 0) + 1, updatedAt: agora, updatedBy: uid, updatedByName: byName,
+        });
+        grid[n - 1] = 'R';
+      });
+      lote.forEach((x) => tx.set(doc(collection(db, 'log')), { at: agora, by: uid, byName, type: 'config',
+        detail: `Distribuição da planilha: ${listaNums(Array.from({ length: x.ate - x.de + 1 }, (_, t) => x.de + t))} reservados para ${x.nome}${x.grau ? ` (${x.grau})` : ''}` }));
+      tx.update(sRef, { grid: grid.join(''), updatedAt: agora });
+    });
+    feitos += lote.length;
+  }
+  return `${feitos} pessoas importadas`;
+};

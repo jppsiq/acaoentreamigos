@@ -4,12 +4,6 @@ import { db, RIFA, contar, pad, fmtData, fmtDataHora, el, copiar, toast } from '
 const $ = (id) => document.getElementById(id);
 let estado = null;
 
-// Galeria do drone
-document.querySelectorAll('.miniaturas button').forEach((b) => b.addEventListener('click', () => {
-  $('fotoDrone').src = b.dataset.src;
-  document.querySelectorAll('.miniaturas button').forEach((x) => x.classList.toggle('ativo', x === b));
-}));
-
 $('copiarPix').addEventListener('click', async () => {
   const ok = await copiar(RIFA.pix);
   toast(ok ? 'Chave PIX copiada!' : 'Não consegui copiar. Copie manualmente: ' + RIFA.pix, ok ? '' : 'erro');

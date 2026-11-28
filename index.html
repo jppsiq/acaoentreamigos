@@ -32,7 +32,7 @@
   @media (min-width: 760px) { .premios { grid-template-columns: 1fr 1fr; } }
   .premio { background: #fff; border-radius: 20px; box-shadow: var(--sombra); overflow: hidden; display: flex; flex-direction: column; }
   .premio .foto { position: relative; background: #fff; }
-  .premio .foto img { width: 100%; aspect-ratio: 4 / 3; object-fit: contain; background: #fff; }
+  .premio .foto img { width: 100%; aspect-ratio: 4 / 3; object-fit: contain; background: #fff; padding: 28px 12px 8px; }
   .premio .foto.pedras img { aspect-ratio: auto; object-fit: contain; }
   .selo { position: absolute; top: 12px; left: 12px; background: var(--amarelo); color: var(--verde-esc); font-weight: 800; padding: 7px 14px; border-radius: 99px; font-size: 15px; }
   .premio .txt { padding: 16px 18px 20px; border-top: 4px solid var(--verde); }
@@ -40,10 +40,6 @@
   .premio ul, .premio ol { margin: 0; padding-left: 22px; }
   .premio li { margin: 3px 0; }
   .ilustr { font-size: 12px; color: var(--cinza); margin-top: 8px; }
-  .miniaturas { display: flex; gap: 8px; padding: 0 18px 4px; }
-  .miniaturas button { border: 2px solid var(--linha); border-radius: 10px; padding: 0; background: #fff; overflow: hidden; width: 64px; height: 64px; }
-  .miniaturas button.ativo { border-color: var(--verde); }
-  .miniaturas img { width: 100%; height: 100%; object-fit: cover; }
   .filtro-pub { display: flex; align-items: center; gap: 10px; font-weight: 700; margin-bottom: 4px; }
   .filtro-pub input { width: 22px; height: 22px; accent-color: var(--verde); }
   .pix { background: var(--verde); color: #fff; border-radius: 20px; padding: 20px; }
@@ -79,11 +75,7 @@
     <h2 class="sec">Prêmios</h2>
     <div class="premios">
       <article class="premio">
-        <div class="foto"><img id="fotoDrone" src="img/drone.webp" alt="Drone KY102 com controle de tela, baterias e acessórios" width="800" height="800"><span class="selo">1º prêmio</span></div>
-        <div class="miniaturas">
-          <button class="ativo" data-src="img/drone.webp" aria-label="Foto 1 do drone"><img src="img/drone.webp" alt=""></button>
-          <button data-src="img/drone-ky102.webp" aria-label="Foto 2 do drone"><img src="img/drone-ky102.webp" alt=""></button>
-        </div>
+        <div class="foto"><img id="fotoDrone" src="img/drone.webp" alt="Drone KY102 cinza com câmera dupla" width="500" height="306"><span class="selo">1º prêmio</span></div>
         <div class="txt">
           <h3>Drone Obstacle Avoidance KY102</h3>
           <ul>
@@ -126,7 +118,7 @@
     </div>
     <div class="barra" aria-hidden="true"><div class="bV" id="bV"></div><div class="bR" id="bR"></div></div>
     <div class="legenda">
-      <span><i></i> Disponível</span><span><i class="R"></i> Reservado</span><span><i class="V"></i> Vendido</span>
+      <span><i></i> Disponível</span><span><i class="R"></i> Reservado (aguardando pagamento)</span><span><i class="V"></i> Vendido (pago, concorre)</span>
       <span class="ao-vivo" id="aoVivo"><i></i> <em id="aoVivoTxt" style="font-style:normal">Conectando…</em></span>
     </div>
     <label class="filtro-pub"><input type="checkbox" id="soDisp"> Mostrar só os disponíveis</label>
@@ -136,9 +128,9 @@
   <section>
     <h2 class="sec">Como comprar</h2>
     <ol class="passos">
-      <li>Escolha um ou mais números <b>disponíveis</b> (brancos) na grade acima.</li>
-      <li>Fale com a pessoa da organização que te enviou este link e diga quais números você quer. Eles ficam reservados para você.</li>
-      <li>Pague R$ 15,00 por número pelo PIX abaixo e envie o comprovante para quem te atendeu.</li>
+      <li>Os números estão distribuídos entre os membros do núcleo. Fale com a pessoa que te ofereceu a rifa ou que te enviou este link: ela diz quais números ainda pode vender.</li>
+      <li>Escolha seu número com ela. Números em branco na grade estão livres com a organização.</li>
+      <li>Pague R$ 15,00 por número pelo PIX abaixo e envie o comprovante para quem te vendeu.</li>
       <li>Quando o pagamento for confirmado, seu número aparece como <b>vendido</b> (cinza) e passa a concorrer.</li>
     </ol>
   </section>
