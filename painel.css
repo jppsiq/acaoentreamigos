@@ -177,3 +177,7 @@ input[type=password] { width: 100%; min-height: 50px; border: 2px solid var(--li
 .tag { display: inline-block; font-size: 12px; font-weight: 800; padding: 2px 8px; border-radius: 99px; background: var(--verde-claro); color: var(--verde-esc); vertical-align: middle; margin-left: 6px; }
 .comp .faixas { font-size: 14px; font-weight: 700; color: var(--verde-esc); margin-top: 4px; }
 .comp .finais { font-size: 13px; color: var(--cinza); margin-top: 4px; }
+.comp .nums button.D { background: #fff; border-color: var(--verde); color: var(--verde); }
+.modo-pessoas button { font-size: 15px; }
+.campo-resp { background: var(--verde-claro); border-radius: 12px; padding: 10px 12px; }
+.campo-resp input { background: #fff; }

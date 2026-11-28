@@ -267,7 +267,7 @@ function passaFiltro(n) {
   const b = S.busca.trim();
   if (!b) return true;
   if (/^\d+$/.test(b)) return String(n) === String(Number(b)) || P(n).includes(b);
-  return s !== 'D' && (normaliza(p.buyer).includes(normaliza(b)) || normaliza(p.finalBuyer).includes(normaliza(b)));
+  return (s !== 'D' && normaliza(p.buyer).includes(normaliza(b))) || normaliza(p.resp).includes(normaliza(b));
 }
 
 function renderGrade() {
@@ -283,7 +283,7 @@ function renderGrade() {
     const cls = ['pt', s];
     if (s === 'R' && antigo(p)) cls.push('antigo');
     if (S.sel.has(n)) cls.push('sel');
-    const rot = `${P(n)} ${ST_NOME[s]}${s !== 'D' && p.buyer ? ', ' + p.buyer : ''}`;
+    const rot = `${P(n)} ${ST_NOME[s]}${s !== 'D' && p.buyer ? ', ' + p.buyer : ''}${p.resp ? ` · a ser vendido por ${p.resp}` : ''}`;
     frag.append(el('button', { class: cls.join(' '), dataset: { n }, 'aria-label': rot, title: rot, text: P(n) }));
   }
   $('grade').replaceChildren(frag);
@@ -328,7 +328,7 @@ $('selLimpar').addEventListener('click', sairSelecao);
 $('selReservar').addEventListener('click', () => abrirLote([...S.sel], 'R'));
 $('selVender').addEventListener('click', () => abrirLote([...S.sel], 'V'));
 
-// ============ FAIXA DE NÚMEROS (pacote) ============
+// ============ FAIXA DE NÚMEROS ============
 const MAX_FAIXA = 200;
 $('btnFaixa').addEventListener('click', abrirFaixa);
 function abrirFaixa() {
@@ -337,8 +337,11 @@ function abrirFaixa() {
   const de = el('input', { type: 'number', id: 'fxDe', inputmode: 'numeric', min: '1', max: String(S.pub.total), placeholder: 'De' });
   const ate = el('input', { type: 'number', id: 'fxAte', inputmode: 'numeric', min: '1', max: String(S.pub.total), placeholder: 'Até' });
   const resumo = el('div', { class: 'faixa-resumo', id: 'fxResumo', text: 'Informe o primeiro e o último número.' });
-  const seg = el('div', { class: 'segmento', style: 'grid-template-columns:1fr 1fr' },
-    el('button', { class: 'R ativo', dataset: { a: 'R' }, text: 'Reservar' }), el('button', { class: 'V', dataset: { a: 'V' }, text: 'Vender' }));
+  const F0 = 'P';
+  F.acao = F0;
+  const seg = el('div', { class: 'segmento' },
+    el('button', { class: 'D ativo', dataset: { a: 'P' }, text: 'Definir vendedor' }),
+    el('button', { class: 'R', dataset: { a: 'R' }, text: 'Reservar' }), el('button', { class: 'V', dataset: { a: 'V' }, text: 'Vender' }));
   const continuar = el('button', { class: 'btn btn-verde btn-bloco', id: 'fxContinuar', disabled: true, text: 'Continuar' });
   const calc = () => {
     const a = Math.floor(Number(de.value)), b = Math.floor(Number(ate.value));
@@ -351,22 +354,74 @@ function abrirFaixa() {
     const donos = [...new Set(R.map((n) => pontoDe(n).buyer).filter(Boolean))];
     resumo.textContent = `${nums.length} número${nums.length > 1 ? 's' : ''} (${listaNums(nums)}), ${brl(nums.length * RIFA.preco)}. ` +
       `${D} disponíve${D === 1 ? 'l' : 'is'}` + (R.length ? `, ${R.length} reservado${R.length > 1 ? 's' : ''} (${donos.slice(0, 3).join(', ')}${donos.length > 3 ? '…' : ''})` : '') +
-      (V.length ? `, ${V.length} já vendido${V.length > 1 ? 's' : ''} (fica${V.length > 1 ? 'm' : ''} de fora)` : '') + '.';
-    continuar.disabled = V.length === nums.length;
+      (V.length ? `, ${V.length} já vendido${V.length > 1 ? 's' : ''}${F.acao === 'P' ? '' : ` (fica${V.length > 1 ? 'm' : ''} de fora)`}` : '') + '.';
+    continuar.disabled = F.acao !== 'P' && V.length === nums.length;
     return nums;
   };
   de.addEventListener('input', calc); ate.addEventListener('input', calc);
-  seg.addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; F.acao = b.dataset.a; seg.querySelectorAll('button').forEach((x) => x.classList.toggle('ativo', x === b)); });
-  continuar.addEventListener('click', () => { const nums = calc(); if (nums) abrirLote(nums, F.acao, { pacote: F.acao === 'R' }); });
+  seg.addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; F.acao = b.dataset.a; seg.querySelectorAll('button').forEach((x) => x.classList.toggle('ativo', x === b)); calc(); });
+  continuar.addEventListener('click', () => { const nums = calc(); if (!nums) return; if (F.acao === 'P') abrirDesignar(nums); else abrirLote(nums, F.acao); });
   S.ficha = null;
   abrirFolha([
     el('div', { class: 'folha-topo' }, el('h2', { text: 'Faixa de números' }), el('button', { class: 'fechar', 'aria-label': 'Fechar', text: '✕', onclick: fecharFolha })),
-    el('p', { class: 'ajuda', text: 'Reserve um pacote para alguém vender ou comprar (ex.: 41 a 50 para Fulano), ou registre a venda de uma série (ex.: 31 a 40 comprados por Sicrano).' }),
+    el('p', { class: 'ajuda', text: 'Defina quem vai vender uma série (ex.: 41 a 50 a ser vendido por Fulano; os números continuam disponíveis), reserve ou registre a venda de uma série (ex.: 31 a 40 comprados por Sicrano).' }),
     el('div', { class: 'faixa-linha' }, de, el('span', { text: 'até' }), ate),
     seg, resumo, continuar,
     el('button', { class: 'btn btn-claro btn-bloco', style: 'margin-top:8px', text: 'Cancelar', onclick: fecharFolha }),
   ]);
   setTimeout(() => de.focus(), 100);
+}
+
+function abrirDesignar(nums) {
+  const vs = new Map(nums.map((n) => [n, pontoDe(n).v || 0]));
+  const atuais = [...new Set(nums.map((n) => pontoDe(n).resp).filter(Boolean))];
+  const inp = el('input', { type: 'text', id: 'dgNome', autocomplete: 'off', autocapitalize: 'words', list: 'listaVend', value: atuais.length === 1 ? atuais[0] : '' });
+  const erro = el('div', { class: 'erro-campo' });
+  const btn = el('button', { class: 'btn btn-verde btn-bloco', id: 'dgSalvar', text: 'Salvar vendedor' });
+  const vendedores = [...new Set([...S.points.values()].map((x) => x.resp).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  S.ficha = { tipo: 'designar', nums, vs };
+  abrirFolha([
+    el('div', { class: 'folha-topo' }, el('h2', { text: 'Definir vendedor' }), el('button', { class: 'fechar', 'aria-label': 'Fechar', text: '✕', onclick: () => !S.salvando && fecharFolha() })),
+    el('div', { id: 'fConflito' }),
+    el('div', { class: 'numeros-lote' }, el('span', { text: listaNums(nums) })),
+    el('p', { class: 'ajuda', text: `${nums.length} número${nums.length > 1 ? 's' : ''}. O status de cada um não muda: disponíveis continuam disponíveis.` + (atuais.length ? ` Hoje: ${atuais.slice(0, 3).join(', ')}${atuais.length > 3 ? '…' : ''}.` : '') }),
+    el('div', { class: 'campo' }, el('label', { for: 'dgNome', text: 'A ser vendido por' }), inp, erro),
+    el('datalist', { id: 'listaVend' }, ...vendedores.map((x) => el('option', { value: x }))),
+    btn,
+    el('button', { class: 'btn btn-claro btn-bloco', style: 'margin-top:8px', text: 'Cancelar', onclick: () => !S.salvando && fecharFolha() }),
+  ]);
+  btn.onclick = async () => {
+    const nome = inp.value.trim().replace(/\s+/g, ' ');
+    if (!nome) { erro.textContent = 'Informe quem vai vender.'; return; }
+    const jaMudados = nums.filter((n) => (pontoDe(n).v || 0) !== vs.get(n));
+    if (jaMudados.length) { mostrarConflito(jaMudados); return; }
+    S.salvando = true; btn.disabled = true; btn.textContent = 'Salvando…';
+    try {
+      await designar(nums, nome, vs);
+      S.salvando = false; fecharFolha(); toast(`${listaNums(nums)}: a ser vendido por ${nome}`);
+    } catch (e) {
+      S.salvando = false; btn.disabled = false; btn.textContent = 'Salvar vendedor';
+      if (e.code === 'conflito') mostrarConflito(e.extra); else toast(msgErro(e), 'erro');
+    }
+  };
+  setTimeout(() => inp.focus(), 100);
+}
+async function designar(nums, nome, vs) {
+  const uid = S.user.uid; const byName = S.admin.name || '';
+  await runTransaction(db, async (tx) => {
+    const st = (await tx.get(doc(db, 'public', 'state'))).data();
+    if (st.salesClosed) throw new Erro('fechado', 'As vendas já foram encerradas.');
+    const refs = nums.map((n) => doc(db, 'points', k(n)));
+    const snaps = await Promise.all(refs.map((r) => tx.get(r)));
+    const atuais = snaps.map((sn) => (sn.exists() ? sn.data() : { status: 'D', v: 0 }));
+    const conflitos = nums.filter((n, i) => (atuais[i].v || 0) !== vs.get(n));
+    if (conflitos.length) throw new Erro('conflito', 'Alterado por outra pessoa', conflitos);
+    const agora = Date.now();
+    atuais.forEach((cur, i) => {
+      tx.set(refs[i], { ...cur, status: cur.status || 'D', resp: nome, grupo: mesmaPessoa(cur.resp, nome) ? (cur.grupo || '') : '', v: (cur.v || 0) + 1, updatedAt: agora, updatedBy: uid, updatedByName: byName });
+    });
+    tx.set(doc(collection(db, 'log')), { at: agora, by: uid, byName, type: 'resp', detail: `${listaNums(nums)}: a ser vendido por ${nome}` });
+  });
 }
 
 // ============ FICHA (um ponto ou lote) ============
@@ -407,7 +462,7 @@ function abrirLote(nums, alvo, opts = {}) {
   // Pré-preenche se todos os reservados são da mesma pessoa
   const reservados = nums.map(pontoDe).filter((p) => p.status === 'R' && p.buyer);
   const ref = reservados.length && reservados.every((p) => mesmaPessoa(p.buyer, reservados[0].buyer)) ? reservados[0] : {};
-  S.ficha = { tipo: 'lote', nums, vs, alvo, pag: 'pix', pre: ref, pacote: !!opts.pacote };
+  S.ficha = { tipo: 'lote', nums, vs, alvo, pag: 'pix', pre: ref };
   montarFicha();
   return true;
 }
@@ -419,7 +474,7 @@ function montarFicha() {
   const p = um ? pontoDe(n) : (f.pre || {});
   const ro = fechado();
   const topo = el('div', { class: 'folha-topo' },
-    el('div', {}, el('h2', { text: um ? `Ponto ${P(n)}` : (f.alvo === 'R' ? (f.pacote ? 'Reservar faixa' : 'Reservar números') : 'Vender números') }),
+    el('div', {}, el('h2', { text: um ? `Ponto ${P(n)}` : (f.alvo === 'R' ? 'Reservar números' : 'Vender números') }),
       um ? el('span', { class: 'badge ' + f.original, id: 'fBadge', text: ST_NOME[f.original] }) : null),
     el('button', { class: 'fechar', 'aria-label': 'Fechar', text: '✕', onclick: () => !S.salvando && fecharFolha() }));
   const partes = [topo, el('div', { id: 'fConflito' })];
@@ -427,6 +482,8 @@ function montarFicha() {
   if (ro) partes.push(el('div', { class: 'avisoFechado', text: 'Vendas encerradas: este ponto não pode mais ser alterado.' }));
 
   if (um) {
+    partes.push(el('div', { class: 'campo campo-resp' }, el('label', { for: 'fResp' }, 'A ser vendido por ', p.grupo ? el('span', { class: 'tag', text: p.grupo }) : null),
+      el('input', { type: 'text', id: 'fResp', autocomplete: 'off', autocapitalize: 'words', disabled: ro, value: p.resp || '', list: 'listaVend', placeholder: 'Membro responsável por vender este número' })));
     const seg = el('div', { class: 'segmento', role: 'radiogroup', 'aria-label': 'Status' });
     for (const s of ['D', 'R', 'V']) {
       seg.append(el('button', { class: s + (f.alvo === s ? ' ativo' : ''), role: 'radio', 'aria-checked': String(f.alvo === s), disabled: ro, text: ST_NOME[s], onclick: () => { f.alvo = s; atualizarVisFicha(); } }));
@@ -438,18 +495,15 @@ function montarFicha() {
       : el('div', { class: 'numeros-lote' }, ...f.nums.map((x) => el('span', { text: P(x) }))));
     const outros = f.nums.filter((x) => statusDe(x) === 'R' && pontoDe(x).buyer && !mesmaPessoa(pontoDe(x).buyer, f.pre?.buyer || ''));
     if (outros.length) partes.push(el('p', { class: 'ajuda', text: `${outros.length} destes números já estão reservados para outra pessoa. Ao salvar, eles passam para o nome abaixo.` }));
-    if (f.pacote && f.alvo === 'R') partes.push(el('p', { class: 'ajuda', text: 'Reserva em pacote: a pessoa fica responsável por vender ou comprar estes números. Pacotes não aparecem como "reserva antiga".' }));
+    const vends = [...new Set(f.nums.map((x) => pontoDe(x).resp).filter(Boolean))];
+    if (vends.length) partes.push(el('p', { class: 'ajuda', text: `A ser vendido por: ${vends.slice(0, 4).join(', ')}${vends.length > 4 ? '…' : ''}. Isso não muda.` }));
     partes.push(el('div', { class: 'total-lote', text: `${f.nums.length} número${f.nums.length > 1 ? 's' : ''} · ${brl(f.nums.length * RIFA.preco)}` }));
   }
 
   const dados = el('div', { id: 'fDados' },
-    el('div', { class: 'campo' }, el('label', { for: 'fNome' }, 'Responsável ou comprador ', el('em', { text: '*' })),
+    el('div', { class: 'campo' }, el('label', { for: 'fNome' }, 'Nome do comprador ', el('em', { text: '*' })),
       el('input', { type: 'text', id: 'fNome', autocomplete: 'off', autocapitalize: 'words', disabled: ro, value: p.buyer || '', list: 'listaNomes' }),
-      el('div', { class: 'ajuda', style: 'margin:4px 0 0', text: 'Quem ficou com o número: o membro que vai vender ou quem comprou.' }),
       el('div', { class: 'erro-campo', id: 'fNomeErro' })),
-    el('div', { class: 'campo' }, el('label', { for: 'fFinal', text: 'Vendido para (opcional)' }),
-      el('input', { type: 'text', id: 'fFinal', autocomplete: 'off', autocapitalize: 'words', disabled: ro, value: um ? (p.finalBuyer || '') : '',
-        placeholder: um ? 'Se o responsável vendeu para outra pessoa' : 'Em branco: mantém o que já estava anotado' })),
     el('div', { class: 'campo' }, el('label', { for: 'fTel', text: 'Telefone / WhatsApp' }),
       el('input', { type: 'tel', id: 'fTel', inputmode: 'tel', autocomplete: 'off', placeholder: '(85) 9 0000-0000', disabled: ro, value: p.phone || '' })),
     el('div', { class: 'campo' }, el('label', { for: 'fVend', text: 'Quem registrou a venda (organizadora)' }), opcoesVendedora(p.seller || S.user.uid)),
@@ -466,6 +520,8 @@ function montarFicha() {
   partes.push(dados);
   const nomes = [...new Set([...S.points.values()].filter((x) => x.buyer && x.status !== 'D').map((x) => x.buyer))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
   partes.push(el('datalist', { id: 'listaNomes' }, ...nomes.map((x) => el('option', { value: x }))));
+  const vendedores = [...new Set([...S.points.values()].map((x) => x.resp).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  partes.push(el('datalist', { id: 'listaVend' }, ...vendedores.map((x) => el('option', { value: x }))));
   partes.push(el('div', { class: 'meta', id: 'fMeta' }));
   const acoes = el('div', { class: 'acoes' },
     ro ? null : el('button', { class: 'btn btn-verde btn-bloco', id: 'fSalvar', onclick: salvarFicha }, 'Salvar'),
@@ -512,8 +568,6 @@ function atualizarMetaFicha() {
     const dias = Math.floor((Date.now() - p.reservedAt) / DIA);
     linhas.push(`Reservado em ${fmtDataHora(p.reservedAt)} (${dias === 0 ? 'hoje' : dias === 1 ? 'há 1 dia' : `há ${dias} dias`}).`);
   }
-  if (p.status !== 'D' && p.grupo) linhas.push(`Grupo: ${p.grupo}.`);
-  if (p.status === 'R' && p.pacote) linhas.push('Reserva em pacote.');
   if (p.status === 'V' && p.soldAt) linhas.push(`Venda registrada em ${fmtDataHora(p.soldAt)}.`);
   if (p.updatedAt) linhas.push(`Última alteração: ${nomeAdmin(p.updatedBy, p.updatedByName)}, ${fmtDataHora(p.updatedAt)}.`);
   meta.textContent = linhas.join(' ') || 'Nenhuma alteração registrada ainda.';
@@ -535,6 +589,7 @@ function mostrarConflito(nums) {
     el('button', { class: 'btn btn-claro btn-bloco', text: 'Recarregar com os dados atuais', onclick: () => {
       const f = S.ficha; if (!f) return;
       if (f.tipo === 'um') abrirFicha(f.nums[0]);
+      else if (f.tipo === 'designar') abrirDesignar(f.nums);
       else { const livres = f.nums.filter((n) => statusDe(n) !== 'V'); if (!livres.length) fecharFolha(); else abrirLote(livres, f.alvo); }
     } })));
   $('folha').scrollTop = 0;
@@ -561,7 +616,7 @@ async function salvarFicha() {
   const alvo = f.alvo;
   const dados = {
     buyer: ($('fNome').value || '').trim().replace(/\s+/g, ' '),
-    finalBuyer: ($('fFinal').value || '').trim().replace(/\s+/g, ' '),
+    resp: um ? ($('fResp').value || '').trim().replace(/\s+/g, ' ') : undefined,
     phone: ($('fTel').value || '').trim(),
     seller: $('fVend').value || S.user.uid,
     payMethod: f.pag, payDate: $('fData').value || hojeISO(),
@@ -590,15 +645,15 @@ async function salvarFicha() {
   // Nada mudou?
   if (um) {
     const p = pontoDe(f.nums[0]);
-    const igual = alvo === (p.status || 'D') && (alvo === 'D' || (
-      dados.buyer === (p.buyer || '') && dados.finalBuyer === (p.finalBuyer || '') && dados.phone === (p.phone || '') && dados.seller === (p.seller || '') && dados.obs === (p.obs || '') &&
+    const igual = alvo === (p.status || 'D') && dados.resp === (p.resp || '') && (alvo === 'D' || (
+      dados.buyer === (p.buyer || '') && dados.phone === (p.phone || '') && dados.seller === (p.seller || '') && dados.obs === (p.obs || '') &&
       (alvo !== 'V' || (dados.payMethod === p.payMethod && dados.payDate === p.payDate))));
     if (igual) { fecharFolha(); return; }
   }
   S.salvando = true;
   const btn = $('fSalvar'); const txt = btn.textContent; btn.disabled = true; btn.textContent = 'Salvando…';
   try {
-    await aplicar(f.nums, alvo, dados, f.vs, { lote: !um, pacote: f.pacote });
+    await aplicar(f.nums, alvo, dados, f.vs, { lote: !um });
     toast(alvo === 'V' ? 'Venda registrada!' : alvo === 'R' ? 'Reserva registrada!' : 'Ponto liberado.');
     S.salvando = false;
     if (um) fecharFolha();
@@ -633,12 +688,12 @@ async function aplicar(nums, alvo, dados, vs, opts = {}) {
       const mesmo = de !== 'D' && mesmaPessoa(cur.buyer, dados.buyer);
       // Em lote, campos opcionais em branco mantêm o que já estava anotado para a mesma pessoa
       const manter = (campo) => (opts.lote && !dados[campo] && mesmo ? (cur[campo] || '') : dados[campo]);
-      const pacote = alvo === 'R' ? (opts.pacote ? true : (mesmo && de === 'R' ? !!cur.pacote : false)) : false;
+      const resp = dados.resp !== undefined ? dados.resp : (cur.resp || '');
+      const grupo = mesmaPessoa(resp, cur.resp) ? (cur.grupo || '') : '';
       const novo = alvo === 'D'
-        ? { status: 'D', v: (cur.v || 0) + 1, updatedAt: agora, updatedBy: uid, updatedByName: byName }
+        ? { status: 'D', resp, grupo, v: (cur.v || 0) + 1, updatedAt: agora, updatedBy: uid, updatedByName: byName }
         : {
-          status: alvo, buyer: dados.buyer, finalBuyer: manter('finalBuyer'), phone: manter('phone'), seller: dados.seller, sellerName: nomeAdmin(dados.seller, ''), obs: manter('obs'),
-          grupo: mesmo ? (cur.grupo || '') : '', pacote,
+          status: alvo, resp, grupo, buyer: dados.buyer, phone: manter('phone'), seller: dados.seller, sellerName: nomeAdmin(dados.seller, ''), obs: manter('obs'),
           payMethod: alvo === 'V' ? dados.payMethod : '', payDate: alvo === 'V' ? dados.payDate : '',
           reservedAt: alvo === 'R' ? (de === 'R' && mesmo && cur.reservedAt ? cur.reservedAt : agora) : (cur.reservedAt || null),
           soldAt: alvo === 'V' ? (de === 'V' && cur.soldAt ? cur.soldAt : agora) : null,
@@ -696,13 +751,12 @@ $('buscaComp').addEventListener('input', renderCompradores);
 function grupos() {
   const g = new Map();
   for (const [n, p] of S.points) {
-    if (p.status === 'D' || statusDe(n) !== p.status) continue;
+    if (p.status === 'D' || statusDe(n) !== p.status || !p.buyer) continue;
     const chave = normaliza(p.buyer);
-    if (!g.has(chave)) g.set(chave, { nome: p.buyer, tel: '', grupo: '', nums: [], finais: new Set() });
+    if (!g.has(chave)) g.set(chave, { nome: p.buyer, tel: '', nums: [], vends: new Set() });
     const it = g.get(chave);
     if (!it.tel && p.phone) it.tel = p.phone;
-    if (!it.grupo && p.grupo) it.grupo = p.grupo;
-    if (p.finalBuyer) it.finais.add(p.finalBuyer);
+    if (p.resp) it.vends.add(p.resp);
     it.nums.push(n);
   }
   return [...g.values()].map((x) => {
@@ -711,30 +765,71 @@ function grupos() {
     return { ...x, nums, situacao: nV === nums.length ? 'Pago' : nV ? 'Parcial' : 'Pendente' };
   }).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
 }
-let filtroComp = 'todos';
+function vendedores() {
+  const g = new Map();
+  for (let n = 1; n <= S.pub.total; n++) {
+    const p = pontoDe(n); if (!p.resp) continue;
+    const chave = normaliza(p.resp);
+    if (!g.has(chave)) g.set(chave, { nome: p.resp, grupo: '', nums: [] });
+    const it = g.get(chave); if (!it.grupo && p.grupo) it.grupo = p.grupo; it.nums.push(n);
+  }
+  return [...g.values()].map((x) => {
+    const V = x.nums.filter((n) => statusDe(n) === 'V'), R = x.nums.filter((n) => statusDe(n) === 'R'), D = x.nums.filter((n) => statusDe(n) === 'D');
+    return { ...x, V, R, D, situacao: V.length === x.nums.length ? 'Tudo vendido' : V.length || R.length ? 'Em andamento' : 'Nada vendido' };
+  }).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+}
+let modoPessoas = 'vend', filtroComp = 'todos';
+function chipsDe(opcoes, atual, aoEscolher) {
+  return el('div', { class: 'chips', style: 'margin:8px 0 4px' }, ...opcoes.map(([v, t]) => el('button', { class: atual === v ? 'ativo' : '', text: t, onclick: () => aoEscolher(v) })));
+}
 function renderCompradores() {
   if (!S.pub) return;
   const b = normaliza($('buscaComp').value);
+  const modo = chipsDe([['vend', 'Por vendedor'], ['comp', 'Por comprador']], modoPessoas, (v) => { modoPessoas = v; filtroComp = 'todos'; renderCompradores(); });
+  modo.classList.add('modo-pessoas');
+  const numChip = (n) => el('button', { class: statusDe(n) + (antigo(pontoDe(n)) ? ' antigo' : ''), text: P(n), 'aria-label': `${P(n)} ${ST_NOME[statusDe(n)]}`, onclick: () => abrirFicha(n) });
+
+  if (modoPessoas === 'vend') {
+    const todos = vendedores();
+    const cont = { 'Nada vendido': 0, 'Em andamento': 0, 'Tudo vendido': 0 }; todos.forEach((x) => cont[x.situacao]++);
+    const chips = chipsDe([['todos', `Todos (${todos.length})`], ['Nada vendido', `Nada vendido (${cont['Nada vendido']})`], ['Em andamento', `Em andamento (${cont['Em andamento']})`], ['Tudo vendido', `Tudo vendido (${cont['Tudo vendido']})`]],
+      filtroComp, (v) => { filtroComp = v; renderCompradores(); });
+    const lista = todos.filter((x) => (filtroComp === 'todos' || x.situacao === filtroComp) && (!b || normaliza(x.nome).includes(b)));
+    if (!lista.length) { $('listaComp').replaceChildren(modo, chips, el('p', { class: 'ajuda', text: todos.length ? 'Ninguém nesse filtro.' : 'Nenhum vendedor definido ainda. Use "Faixa" na aba Pontos para definir quem vende cada série.' })); return; }
+    $('listaComp').replaceChildren(modo, chips, ...lista.map((c) => {
+      const corSit = c.situacao === 'Tudo vendido' ? 'V' : c.situacao === 'Em andamento' ? 'R' : '';
+      const restam = [...c.R, ...c.D];
+      return el('div', { class: 'comp' },
+        el('h3', {}, c.nome, c.grupo ? el('span', { class: 'tag', text: c.grupo }) : null, el('span', { class: 'badge ' + corSit, style: 'margin-left:6px;font-size:11px', text: c.situacao })),
+        el('div', { class: 'faixas', text: `A vender: ${listaNums(c.nums)} (${c.nums.length})` }),
+        el('div', { class: 'nums' }, ...c.nums.map(numChip)),
+        el('div', { class: 'valores', text: `${c.V.length} vendido${c.V.length !== 1 ? 's' : ''} (${brl(c.V.length * RIFA.preco)})` +
+          (c.R.length ? ` · ${c.R.length} reservado${c.R.length > 1 ? 's' : ''}` : '') + (c.D.length ? ` · ${c.D.length} disponíve${c.D.length > 1 ? 'is' : 'l'}` : '') }),
+        el('div', { class: 'acoes' },
+          restam.length && !fechado() ? el('button', { class: 'btn btn-claro btn-peq', text: 'Selecionar na grade', onclick: () => verNaGrade(c.nome) }) : null,
+          restam.length && !fechado() ? el('button', { class: 'btn btn-escuro btn-peq', text: restam.length === 1 ? 'Vender o restante' : `Vender os ${restam.length} restantes`, onclick: () => abrirLote(restam, 'V') }) : null));
+    }));
+    return;
+  }
+
   const todos = grupos();
   const cont = { Pago: 0, Parcial: 0, Pendente: 0 }; todos.forEach((x) => cont[x.situacao]++);
-  const chips = el('div', { class: 'chips', style: 'margin:10px 0 4px' }, ...[['todos', `Todos (${todos.length})`], ['Pendente', `Pendentes (${cont.Pendente})`], ['Parcial', `Parciais (${cont.Parcial})`], ['Pago', `Pagos (${cont.Pago})`]]
-    .map(([v, t]) => el('button', { class: filtroComp === v ? 'ativo' : '', text: t, onclick: () => { filtroComp = v; renderCompradores(); } })));
+  const chips = chipsDe([['todos', `Todos (${todos.length})`], ['Pendente', `Pendentes (${cont.Pendente})`], ['Parcial', `Parciais (${cont.Parcial})`], ['Pago', `Pagos (${cont.Pago})`]],
+    filtroComp, (v) => { filtroComp = v; renderCompradores(); });
   const lista = todos.filter((x) => (filtroComp === 'todos' || x.situacao === filtroComp) &&
-    (!b || normaliza(x.nome).includes(b) || [...x.finais].some((f) => normaliza(f).includes(b)) || (x.tel || '').replace(/\D/g, '').includes(b.replace(/\D/g, '') || '§')));
-  if (!lista.length) { $('listaComp').replaceChildren(chips, el('p', { class: 'ajuda', text: todos.length ? 'Ninguém nesse filtro.' : 'Nenhum comprador ainda.' })); return; }
-  $('listaComp').replaceChildren(chips, ...lista.map((c) => {
+    (!b || normaliza(x.nome).includes(b) || (x.tel || '').replace(/\D/g, '').includes(b.replace(/\D/g, '') || '§')));
+  if (!lista.length) { $('listaComp').replaceChildren(modo, chips, el('p', { class: 'ajuda', text: todos.length ? 'Ninguém nesse filtro.' : 'Nenhum comprador ainda.' })); return; }
+  $('listaComp').replaceChildren(modo, chips, ...lista.map((c) => {
     const R = c.nums.filter((n) => statusDe(n) === 'R');
     const V = c.nums.filter((n) => statusDe(n) === 'V');
     const tel = telefoneWhats(c.tel);
     const corSit = c.situacao === 'Pago' ? 'V' : c.situacao === 'Parcial' ? 'R' : '';
     return el('div', { class: 'comp' },
-      el('h3', {}, c.nome, c.grupo ? el('span', { class: 'tag', text: c.grupo }) : null, el('span', { class: 'badge ' + corSit, style: 'margin-left:6px;font-size:11px', text: c.situacao })),
+      el('h3', {}, c.nome, el('span', { class: 'badge ' + corSit, style: 'margin-left:6px;font-size:11px', text: c.situacao })),
       el('div', { class: 'tel', text: c.tel || 'Sem telefone' }),
       el('div', { class: 'faixas', text: `Números: ${listaNums(c.nums)}` }),
-      c.finais.size ? el('div', { class: 'finais', text: `Vendido para: ${[...c.finais].join(', ')}` }) : null,
-      el('div', { class: 'nums' }, ...c.nums.map((n) => el('button', {
-        class: statusDe(n) + (antigo(pontoDe(n)) ? ' antigo' : ''), text: P(n), 'aria-label': `${P(n)} ${ST_NOME[statusDe(n)]}`, onclick: () => abrirFicha(n),
-      }))),
+      c.vends.size ? el('div', { class: 'finais', text: `Vendido por: ${[...c.vends].join(', ')}` }) : null,
+      el('div', { class: 'nums' }, ...c.nums.map(numChip)),
       el('div', { class: 'valores', text: `${V.length} pago${V.length !== 1 ? 's' : ''} (${brl(V.length * RIFA.preco)})` + (R.length ? ` · ${R.length} reservado${R.length > 1 ? 's' : ''}, falta pagar ${brl(R.length * RIFA.preco)}` : '') }),
       el('div', { class: 'acoes' },
         R.length && !fechado() ? el('button', { class: 'btn btn-escuro btn-peq', text: `Confirmar pagamento (${R.length})`, onclick: () => abrirLote(R, 'V') }) : null,
@@ -743,6 +838,13 @@ function renderCompradores() {
           window.open(`https://wa.me/${tel}?text=${encodeURIComponent(mensagem(c.nome, nums, st))}`, '_blank', 'noopener');
         } }) : null));
   }));
+}
+function verNaGrade(nome) {
+  document.querySelector('#nav [data-aba="pontos"]').click();
+  $('busca').value = nome; S.busca = nome;
+  S.filtro = 'todos'; document.querySelectorAll('#filtros button').forEach((x) => x.classList.toggle('ativo', x.dataset.f === 'todos'));
+  entrarSelecao();
+  toast('Toque nos números vendidos e depois em "Vender".');
 }
 
 // ============ HISTÓRICO ============
@@ -871,7 +973,7 @@ function renderTeste() {
 function nomeGanhador(n) {
   const p = pontoDe(n);
   if (!p.buyer || p.status === 'D') return '';
-  return p.finalBuyer && !mesmaPessoa(p.finalBuyer, p.buyer) ? `${p.finalBuyer} (pelo ${p.buyer})` : p.buyer;
+  return p.resp && !mesmaPessoa(p.resp, p.buyer) ? `${p.buyer} (vendido por ${p.resp})` : p.buyer;
 }
 function animar({ nums, vencedor, rotulo, premio, teste, rapido, chave }) {
   animarSorteio({
@@ -1026,10 +1128,10 @@ function baixar(nome, conteudo) {
 }
 const carimbo = () => { const d = new Date(); return `${hojeISO()}_${String(d.getHours()).padStart(2, '0')}h${String(d.getMinutes()).padStart(2, '0')}`; };
 $('csvPontos').addEventListener('click', () => {
-  const L = [['Número', 'Status', 'Responsável ou comprador', 'Grupo', 'Vendido para', 'Telefone', 'Registrado por', 'Forma de pagamento', 'Data do pagamento', 'Reservado em', 'Venda registrada em', 'Observações', 'Última alteração', 'Alterado por']];
+  const L = [['Número', 'Status', 'A ser vendido por', 'Grupo', 'Comprador', 'Telefone', 'Registrado por', 'Forma de pagamento', 'Data do pagamento', 'Reservado em', 'Venda registrada em', 'Observações', 'Última alteração', 'Alterado por']];
   for (let n = 1; n <= S.pub.total; n++) {
     const s = statusDe(n); const p = pontoDe(n); const ocupado = s !== 'D';
-    L.push([P(n), ST_NOME[s], ocupado ? p.buyer : '', ocupado ? (p.grupo || '') : '', ocupado ? (p.finalBuyer || '') : '', ocupado ? p.phone : '', ocupado && p.seller ? nomeAdmin(p.seller, p.sellerName) : '',
+    L.push([P(n), ST_NOME[s], p.resp || '', p.grupo || '', ocupado ? p.buyer : '', ocupado ? p.phone : '', ocupado && p.seller ? nomeAdmin(p.seller, p.sellerName) : '',
       s === 'V' ? (p.payMethod === 'dinheiro' ? 'Dinheiro' : 'PIX') : '', s === 'V' ? fmtData(p.payDate) : '',
       s === 'R' ? fmtDataHora(p.reservedAt) : '', s === 'V' ? fmtDataHora(p.soldAt) : '', ocupado ? p.obs : '',
       fmtDataHora(p.updatedAt), p.updatedBy ? nomeAdmin(p.updatedBy, p.updatedByName) : '']);
@@ -1051,44 +1153,65 @@ $('csvLog').addEventListener('click', async () => {
 setInterval(() => { if (S.pub) { renderResumo(); renderGrade(); } }, 3600000);
 
 // ============ IMPORTAÇÃO DA DISTRIBUIÇÃO (planilha) ============
-// Usada uma vez pelo responsável. Os nomes chegam como parâmetro e vão direto para o banco protegido.
+// Usada pelo responsável. Os nomes chegam como parâmetro e vão direto para o banco protegido.
+// Define "a ser vendido por" sem mudar o status (os pontos continuam disponíveis).
 window.rifaImportarDistribuicao = async (lista) => {
   if (!S.admin || S.admin.role !== 'owner') throw new Error('Só o responsável pode importar.');
   if (fechado()) throw new Error('Vendas encerradas.');
   const maxN = Math.max(...lista.map((x) => x.ate));
   if (maxN > S.pub.total) throw new Error(`A rifa tem ${S.pub.total} pontos, a planilha vai até ${maxN}.`);
-  const ocupados = []; lista.forEach((x) => { for (let n = x.de; n <= x.ate; n++) if (statusDe(n) !== 'D') ocupados.push(n); });
-  if (ocupados.length) throw new Error(`Já ocupados: ${listaNums(ocupados)}`);
   const uid = S.user.uid, byName = S.admin.name || '';
-  // lotes de até ~60 números por transação
   const lotes = []; let atual = [], qtd = 0;
-  for (const x of lista) { const q = x.ate - x.de + 1; if (qtd + q > 60 && atual.length) { lotes.push(atual); atual = []; qtd = 0; } atual.push(x); qtd += q; }
+  for (const x of lista) { const q = x.ate - x.de + 1; if (qtd + q > 100 && atual.length) { lotes.push(atual); atual = []; qtd = 0; } atual.push(x); qtd += q; }
   if (atual.length) lotes.push(atual);
   let feitos = 0;
   for (const lote of lotes) {
     await runTransaction(db, async (tx) => {
-      const sRef = doc(db, 'public', 'state');
-      const st = (await tx.get(sRef)).data();
+      const st = (await tx.get(doc(db, 'public', 'state'))).data();
       if (st.salesClosed) throw new Error('Vendas encerradas.');
       const nums = []; lote.forEach((x) => { for (let n = x.de; n <= x.ate; n++) nums.push([n, x]); });
       const snaps = await Promise.all(nums.map(([n]) => tx.get(doc(db, 'points', k(n)))));
-      const grid = st.grid.split('');
       const agora = Date.now();
       nums.forEach(([n, x], i) => {
         const cur = snaps[i].exists() ? snaps[i].data() : { status: 'D', v: 0 };
-        if ((cur.status || 'D') !== 'D' || grid[n - 1] !== 'D') throw new Error(`O ponto ${P(n)} não está disponível.`);
-        tx.set(doc(db, 'points', k(n)), {
-          status: 'R', buyer: x.nome, finalBuyer: '', phone: '', obs: '', grupo: x.grau || '', pacote: true,
-          seller: uid, sellerName: byName, payMethod: '', payDate: '', reservedAt: agora, soldAt: null,
-          v: (cur.v || 0) + 1, updatedAt: agora, updatedBy: uid, updatedByName: byName,
-        });
-        grid[n - 1] = 'R';
+        tx.set(doc(db, 'points', k(n)), { ...cur, status: cur.status || 'D', resp: x.nome, grupo: x.grau || '',
+          v: (cur.v || 0) + 1, updatedAt: agora, updatedBy: uid, updatedByName: byName });
       });
-      lote.forEach((x) => tx.set(doc(collection(db, 'log')), { at: agora, by: uid, byName, type: 'config',
-        detail: `Distribuição da planilha: ${listaNums(Array.from({ length: x.ate - x.de + 1 }, (_, t) => x.de + t))} reservados para ${x.nome}${x.grau ? ` (${x.grau})` : ''}` }));
-      tx.update(sRef, { grid: grid.join(''), updatedAt: agora });
+      tx.set(doc(collection(db, 'log')), { at: agora, by: uid, byName, type: 'resp',
+        detail: `Vendedores da planilha definidos para ${listaNums(nums.map(([n]) => n))} (${lote.length} pessoas)` });
     });
     feitos += lote.length;
   }
-  return `${feitos} pessoas importadas`;
+  return `${feitos} pessoas definidas como vendedoras`;
+};
+
+// Converte reservas feitas pela importação antiga (status "reservado" em pacote) em
+// pontos disponíveis com "a ser vendido por".
+window.rifaConverterDistribuicao = async () => {
+  if (!S.admin || S.admin.role !== 'owner') throw new Error('Só o responsável pode converter.');
+  if (fechado()) throw new Error('Vendas encerradas.');
+  const alvos = [...S.points.entries()].filter(([n, p]) => p.status === 'R' && p.pacote && statusDe(n) === 'R').map(([n]) => n).sort((a, b) => a - b);
+  if (!alvos.length) return 'Nada para converter';
+  const uid = S.user.uid, byName = S.admin.name || '';
+  for (let i = 0; i < alvos.length; i += 100) {
+    const parte = alvos.slice(i, i + 100);
+    await runTransaction(db, async (tx) => {
+      const sRef = doc(db, 'public', 'state');
+      const st = (await tx.get(sRef)).data();
+      if (st.salesClosed) throw new Error('Vendas encerradas.');
+      const snaps = await Promise.all(parte.map((n) => tx.get(doc(db, 'points', k(n)))));
+      const grid = st.grid.split(''); const agora = Date.now(); const feitos = [];
+      parte.forEach((n, j) => {
+        const cur = snaps[j].data();
+        if (!cur || cur.status !== 'R' || !cur.pacote) return;
+        tx.set(doc(db, 'points', k(n)), { status: 'D', resp: cur.buyer || '', grupo: cur.grupo || '',
+          v: (cur.v || 0) + 1, updatedAt: agora, updatedBy: uid, updatedByName: byName });
+        grid[n - 1] = 'D'; feitos.push(n);
+      });
+      tx.update(sRef, { grid: grid.join(''), updatedAt: agora });
+      tx.set(doc(collection(db, 'log')), { at: agora, by: uid, byName, type: 'resp',
+        detail: `${listaNums(feitos)} voltaram a disponível, mantendo quem vai vender cada um` });
+    });
+  }
+  return `${alvos.length} pontos convertidos`;
 };
