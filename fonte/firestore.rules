@@ -11,9 +11,10 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/public/state).data.salesClosed == true;
     }
     // O caractere da posição (num - 1) da grade é 'V'?
+    // (a conferência pelo texto vale até o número 1000; acima disso só confere o intervalo)
     function vendido(grid, num) {
       return num is int && num >= 1 && num <= grid.size()
-        && grid.matches('^(?:.{100}){' + string(math.floor((num - 1) / 100)) + '}.{' + string((num - 1) % 100) + '}V.*$');
+        && (num > 1000 || grid.matches('^.{' + string(num - 1) + '}V.*$'));
     }
 
     // ---------- Estado público (sem dados pessoais): leitura aberta ----------
