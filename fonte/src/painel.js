@@ -1,4 +1,4 @@
-import { getAuth, GoogleAuthProvider, onAuthStateChanged, signInWithPopup, signInWithRedirect, getRedirectResult, signOut } from 'firebase/auth';
+import { getAuth, GoogleAuthProvider, onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
 import { doc, collection, query, orderBy, limit, onSnapshot, runTransaction, getDoc, getDocs, setDoc, deleteDoc, writeBatch } from 'firebase/firestore';
 import { app, db, RIFA, ST_NOME, pad, brl, fmtData, fmtDataHora, hojeISO, contar, el, randomInt, copiar, toast } from './common.js';
 
@@ -46,12 +46,13 @@ $('btnEntrar').addEventListener('click', async () => {
   prov.setCustomParameters({ prompt: 'select_account' });
   try { await signInWithPopup(auth, prov); }
   catch (e) {
-    if (e?.code === 'auth/popup-blocked' || e?.code === 'auth/operation-not-supported-in-this-environment') {
-      try { await signInWithRedirect(auth, prov); } catch (e2) { toast(msgErro(e2), 'erro'); }
+    if (e?.code === 'auth/popup-blocked') {
+      toast('O navegador bloqueou a janela de login. Toque de novo em “Entrar com Google” ou permita pop-ups para este site.', 'erro');
+    } else if (e?.code === 'auth/operation-not-supported-in-this-environment' || e?.code === 'auth/web-storage-unsupported') {
+      toast('Este navegador não permite o login. Abra o link no Chrome ou no Safari.', 'erro');
     } else if (e?.code !== 'auth/popup-closed-by-user' && e?.code !== 'auth/cancelled-popup-request') toast('Não foi possível entrar: ' + msgErro(e), 'erro');
   }
 });
-getRedirectResult(auth).catch(() => {});
 document.querySelectorAll('[data-sair]').forEach((b) => b.addEventListener('click', async () => { parar(); await signOut(auth); }));
 
 onAuthStateChanged(auth, (u) => {
