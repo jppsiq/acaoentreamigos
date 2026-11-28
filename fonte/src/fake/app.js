@@ -1,1 +1,1 @@
-export function initializeApp(cfg) { return { cfg, fake: true }; }
+export function initializeApp(cfg, name = '[DEFAULT]') { return { cfg, name, fake: true }; }

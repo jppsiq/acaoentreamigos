@@ -19,19 +19,39 @@
 <div id="telaCarregando" class="tela-centro"><div class="spinner"></div><p>Carregando…</p></div>
 
 <div id="telaLogin" class="tela-centro oculto">
-  <div class="cartao login">
+  <form class="cartao login" id="formLogin" autocomplete="on">
     <h1 class="titulo-anton">Painel da rifa</h1>
-    <p>Acesso restrito à organização. Entre com sua conta Google.</p>
-    <button class="btn btn-verde btn-bloco" id="btnEntrar">Entrar com Google</button>
-    <p class="dica">Se o login não abrir, toque nos três pontinhos e escolha “Abrir no Chrome” (ou no Safari, no iPhone).</p>
-  </div>
+    <p>Acesso restrito à organização.</p>
+    <div class="campo"><label for="lgUsuario">Usuário</label>
+      <input type="text" id="lgUsuario" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required></div>
+    <div class="campo"><label for="lgSenha">Senha</label>
+      <input type="password" id="lgSenha" autocomplete="current-password" required></div>
+    <label class="ver-senha"><input type="checkbox" data-ver="lgSenha"> Mostrar senha</label>
+    <div class="erro-campo" id="lgErro"></div>
+    <button class="btn btn-verde btn-bloco" id="btnEntrar" type="submit">Entrar</button>
+    <p class="dica">Esqueceu a senha? Peça para o responsável criar um novo login para você.</p>
+  </form>
+</div>
+
+<div id="telaPrimeiro" class="tela-centro oculto">
+  <form class="cartao login" id="formPrimeiro" autocomplete="off">
+    <h1 class="titulo-anton">Primeiro acesso</h1>
+    <p>O painel ainda não tem responsável. Crie o seu login. Depois, em Ajustes, você cria os logins das organizadoras.</p>
+    <div class="campo"><label for="pmNome">Seu nome</label><input type="text" id="pmNome" autocapitalize="words" required></div>
+    <div class="campo"><label for="pmUsuario">Usuário (sem espaços)</label>
+      <input type="text" id="pmUsuario" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required></div>
+    <div class="campo"><label for="pmSenha">Senha (mínimo 6 caracteres)</label><input type="password" id="pmSenha" autocomplete="new-password" required></div>
+    <div class="campo"><label for="pmSenha2">Repita a senha</label><input type="password" id="pmSenha2" autocomplete="new-password" required></div>
+    <label class="ver-senha"><input type="checkbox" data-ver="pmSenha,pmSenha2"> Mostrar senha</label>
+    <div class="erro-campo" id="pmErro"></div>
+    <button class="btn btn-verde btn-bloco" type="submit" id="btnPrimeiro">Criar meu login e entrar</button>
+  </form>
 </div>
 
 <div id="telaSemAcesso" class="tela-centro oculto">
   <div class="cartao login">
-    <h1 class="titulo-anton">Acesso pendente</h1>
-    <p id="semAcessoQuem"></p>
-    <div id="semAcessoAcoes"></div>
+    <h1 class="titulo-anton">Sem acesso</h1>
+    <p id="semAcessoTxt">Este login não tem acesso ao painel. Fale com o responsável pela rifa.</p>
     <button class="btn btn-claro btn-bloco" data-sair style="margin-top:10px">Sair</button>
   </div>
 </div>
@@ -108,11 +128,30 @@
       <div class="linha"><input type="number" id="inPrazo" min="1" max="60" inputmode="numeric"><span>dias</span><button class="btn btn-verde" id="salvarPrazo">Salvar</button></div>
     </div>
     <div class="cartao bloco">
-      <h3>Administradoras</h3>
+      <h3>Organizadoras com acesso</h3>
       <div id="listaAdmins"></div>
-      <h4 id="tituloPedidos">Pedidos de acesso</h4>
-      <div id="listaPedidos"></div>
-      <p class="ajuda">Para dar acesso a alguém: mande o link deste painel. A pessoa entra com Google e toca em “Solicitar acesso”. O pedido aparece aqui para aprovar.</p>
+      <h4>Criar login para uma organizadora</h4>
+      <form id="formNovoLogin" autocomplete="off">
+        <div class="campo"><label for="nlNome">Nome</label><input type="text" id="nlNome" autocapitalize="words" required></div>
+        <div class="campo"><label for="nlUsuario">Usuário (sem espaços, ex.: ana)</label>
+          <input type="text" id="nlUsuario" autocapitalize="none" autocorrect="off" spellcheck="false" required></div>
+        <div class="campo"><label for="nlSenha">Senha (mínimo 6 caracteres)</label><input type="password" id="nlSenha" autocomplete="new-password" required></div>
+        <label class="ver-senha"><input type="checkbox" data-ver="nlSenha"> Mostrar senha</label>
+        <div class="erro-campo" id="nlErro"></div>
+        <button class="btn btn-verde btn-bloco" type="submit" id="btnNovoLogin">Criar login</button>
+      </form>
+      <p class="ajuda" style="margin-top:10px">Depois de criar, passe o usuário e a senha para ela. Ela pode trocar a senha aqui em Ajustes.</p>
+    </div>
+    <div class="cartao bloco">
+      <h3>Trocar minha senha</h3>
+      <form id="formSenha" autocomplete="off">
+        <div class="campo"><label for="msAtual">Senha atual</label><input type="password" id="msAtual" autocomplete="current-password" required></div>
+        <div class="campo"><label for="msNova">Nova senha (mínimo 6 caracteres)</label><input type="password" id="msNova" autocomplete="new-password" required></div>
+        <div class="campo"><label for="msNova2">Repita a nova senha</label><input type="password" id="msNova2" autocomplete="new-password" required></div>
+        <label class="ver-senha"><input type="checkbox" data-ver="msAtual,msNova,msNova2"> Mostrar senhas</label>
+        <div class="erro-campo" id="msErro"></div>
+        <button class="btn btn-verde btn-bloco" type="submit" id="btnSenha">Salvar nova senha</button>
+      </form>
     </div>
     <div class="cartao bloco">
       <h3>Backup</h3>

@@ -33,7 +33,7 @@ export function where(field, op, value) { return { kind: 'where', field, op, val
 export function query(col, ...cons) { return { type: 'query', path: col.path, cons }; }
 
 function docSnap(ref, data) {
-  return { id: ref.id, ref, exists: () => data !== undefined, data: () => clone(data) };
+  return { id: ref.id, ref, metadata: { hasPendingWrites: false, fromCache: false }, exists: () => data !== undefined, data: () => clone(data) };
 }
 function runQuery(db, q) {
   const prefix = q.path + '/';
@@ -52,7 +52,8 @@ function runQuery(db, q) {
   return { docs, size: docs.length, empty: docs.length === 0, forEach: (f) => docs.forEach(f) };
 }
 
-export function onSnapshot(ref, next, error) {
+export function onSnapshot(ref, a, b, c) {
+  const next = typeof a === 'function' ? a : b;
   let last = null;
   const sub = {
     check() {

@@ -1,6 +1,9 @@
-import { getAuth, GoogleAuthProvider, onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
+import { initializeApp } from 'firebase/app';
+import { getAuth, initializeAuth, inMemoryPersistence, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword,
+  signOut, EmailAuthProvider, reauthenticateWithCredential, updatePassword } from 'firebase/auth';
 import { doc, collection, query, orderBy, limit, onSnapshot, runTransaction, getDoc, getDocs, setDoc, deleteDoc, writeBatch } from 'firebase/firestore';
 import { app, db, RIFA, ST_NOME, pad, brl, fmtData, fmtDataHora, hojeISO, contar, el, randomInt, copiar, toast } from './common.js';
+import { firebaseConfig } from './firebase-config.js';
 
 const auth = getAuth(app);
 const $ = (id) => document.getElementById(id);
@@ -8,10 +11,10 @@ const DIA = 86400000;
 
 const S = {
   user: null, admin: null, ownerUid: null,
-  pub: null, points: new Map(), admins: new Map(), pedidos: [], log: [], logLimite: 200, draws: {},
+  pub: null, points: new Map(), admins: new Map(), log: [], logLimite: 200, draws: {},
   aba: 'pontos', filtro: 'todos', busca: '', selecionando: false, sel: new Set(),
   ficha: null, // { tipo:'um'|'lote', nums:[...], vs: Map, ... }
-  salvando: false,
+  salvando: false, criandoDono: false,
 };
 let unsubs = [];
 const parar = () => { unsubs.forEach((u) => u()); unsubs = []; };
@@ -19,7 +22,7 @@ const parar = () => { unsubs.forEach((u) => u()); unsubs = []; };
 class Erro extends Error { constructor(code, msg, extra) { super(msg); this.code = code; this.extra = extra; } }
 const k = (n) => String(n).padStart(4, '0'); // id do documento do ponto
 const P = (n) => pad(n, S.pub?.total || 350);
-const nomeAdmin = (uid) => (S.admins.get(uid)?.name || 'Alguém');
+const nomeAdmin = (uid, reserva) => (S.admins.get(uid)?.name || reserva || 'Alguém');
 const primeiroNome = (s) => (s || '').trim().split(/\s+/)[0] || '';
 const normaliza = (s) => (s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
 const pontoDe = (n) => S.points.get(n) || { status: 'D', v: 0 };
@@ -29,101 +32,124 @@ const antigo = (p) => p.status === 'R' && p.reservedAt && Date.now() - p.reserve
 const fechado = () => !!S.pub?.salesClosed;
 const listaNums = (nums) => { const a = nums.map(P); return a.length <= 1 ? a.join('') : a.slice(0, -1).join(', ') + ' e ' + a[a.length - 1]; };
 function msgErro(e) {
-  if (e?.code === 'permission-denied') return 'Sem permissão para esta ação.';
-  if (e?.code === 'unavailable') return 'Sem conexão com a internet. Tente de novo.';
+  const c = e?.code || '';
+  if (c === 'permission-denied') return 'Sem permissão para esta ação.';
+  if (c === 'unavailable' || c === 'auth/network-request-failed') return 'Sem conexão com a internet. Tente de novo.';
+  if (c === 'auth/invalid-credential' || c === 'auth/wrong-password' || c === 'auth/user-not-found' || c === 'auth/invalid-email') return 'Usuário ou senha incorretos.';
+  if (c === 'auth/too-many-requests') return 'Muitas tentativas. Espere alguns minutos e tente de novo.';
+  if (c === 'auth/email-already-in-use') return 'Este usuário já existe. Escolha outro.';
+  if (c === 'auth/weak-password') return 'Senha fraca: use pelo menos 6 caracteres.';
   return e?.message || 'Algo deu errado.';
 }
 
-// ============ TELAS / LOGIN ============
+// ============ LOGINS (usuário e senha) ============
+// O Firebase exige um e-mail; usamos "usuario@<domínio do projeto>", que não recebe mensagens.
+const DOMINIO = `${firebaseConfig.projectId}.firebaseapp.com`;
+function limpaUsuario(u) {
+  return (u || '').normalize('NFD').replace(/[̀-ͯ]/g, '').trim().toLowerCase().replace(/\s+/g, '');
+}
+function emailDe(u) {
+  const x = limpaUsuario(u);
+  return x.includes('@') ? x : `${x}@${DOMINIO}`;
+}
+function usuarioValido(u) { return /^[a-z0-9][a-z0-9._-]{1,29}$/.test(limpaUsuario(u)); }
+const usuarioDoEmail = (e) => (e || '').endsWith('@' + DOMINIO) ? e.slice(0, -DOMINIO.length - 1) : (e || '');
+
+document.addEventListener('change', (e) => {
+  const v = e.target.closest('[data-ver]'); if (!v) return;
+  v.dataset.ver.split(',').forEach((id) => { $(id).type = v.checked ? 'text' : 'password'; });
+});
+
+// ============ TELAS ============
 function tela(id) {
-  ['telaCarregando', 'telaLogin', 'telaSemAcesso', 'telaIniciar', 'app'].forEach((t) => $(t).classList.toggle('oculto', t !== id));
+  ['telaCarregando', 'telaLogin', 'telaPrimeiro', 'telaSemAcesso', 'telaIniciar', 'app'].forEach((t) => $(t).classList.toggle('oculto', t !== id));
   $('nav').classList.toggle('oculto', id !== 'app');
   if (id !== 'app') $('barraSel').classList.add('oculto');
 }
 
-$('btnEntrar').addEventListener('click', async () => {
-  const prov = new GoogleAuthProvider();
-  prov.setCustomParameters({ prompt: 'select_account' });
-  try { await signInWithPopup(auth, prov); }
-  catch (e) {
-    if (e?.code === 'auth/popup-blocked') {
-      toast('O navegador bloqueou a janela de login. Toque de novo em “Entrar com Google” ou permita pop-ups para este site.', 'erro');
-    } else if (e?.code === 'auth/operation-not-supported-in-this-environment' || e?.code === 'auth/web-storage-unsupported') {
-      toast('Este navegador não permite o login. Abra o link no Chrome ou no Safari.', 'erro');
-    } else if (e?.code !== 'auth/popup-closed-by-user' && e?.code !== 'auth/cancelled-popup-request') toast('Não foi possível entrar: ' + msgErro(e), 'erro');
-  }
+$('formLogin').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const u = $('lgUsuario').value, s = $('lgSenha').value;
+  $('lgErro').textContent = '';
+  if (!limpaUsuario(u) || !s) { $('lgErro').textContent = 'Informe usuário e senha.'; return; }
+  const b = $('btnEntrar'); b.disabled = true; b.textContent = 'Entrando…';
+  try { await signInWithEmailAndPassword(auth, emailDe(u), s); $('lgSenha').value = ''; }
+  catch (err) { $('lgErro').textContent = msgErro(err); }
+  finally { b.disabled = false; b.textContent = 'Entrar'; }
 });
+
+$('formPrimeiro').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const nome = $('pmNome').value.trim().replace(/\s+/g, ' '), u = $('pmUsuario').value, s1 = $('pmSenha').value, s2 = $('pmSenha2').value;
+  const erro = (m) => { $('pmErro').textContent = m; };
+  if (!nome) return erro('Informe seu nome.');
+  if (!usuarioValido(u)) return erro('Usuário: de 2 a 30 letras ou números, sem espaços nem acentos.');
+  if (s1.length < 6) return erro('A senha precisa ter pelo menos 6 caracteres.');
+  if (s1 !== s2) return erro('As duas senhas não são iguais.');
+  erro('');
+  const b = $('btnPrimeiro'); b.disabled = true; b.textContent = 'Criando…';
+  S.criandoDono = true;
+  try {
+    const cred = await createUserWithEmailAndPassword(auth, emailDe(u), s1);
+    const uid = cred.user.uid;
+    const lote = writeBatch(db);
+    lote.set(doc(db, 'admins', uid), { name: nome, usuario: limpaUsuario(u), role: 'owner', at: Date.now() });
+    lote.set(doc(db, 'meta', 'owner'), { uid });
+    await lote.commit();
+    toast('Pronto! Seu login de responsável foi criado.');
+  } catch (err) {
+    erro(msgErro(err));
+    if (auth.currentUser) { try { await signOut(auth); } catch {} }
+  } finally { S.criandoDono = false; b.disabled = false; b.textContent = 'Criar meu login e entrar'; }
+});
+
 document.querySelectorAll('[data-sair]').forEach((b) => b.addEventListener('click', async () => { parar(); await signOut(auth); }));
 
-onAuthStateChanged(auth, (u) => {
-  parar();
-  S.user = u; S.admin = null;
-  $('quem').textContent = u ? (u.displayName || u.email || '') : '';
-  if (!u) { tela('telaLogin'); return; }
+async function telaDeEntrada() {
   tela('telaCarregando');
-  // Escuta o próprio registro de administradora: entra assim que for aprovada.
-  unsubs.push(onSnapshot(doc(db, 'admins', u.uid), (snap) => {
+  let temDono = true;
+  try { temDono = (await getDoc(doc(db, 'meta', 'owner'))).exists(); } catch (e) { console.error(e); }
+  if (S.user) return; // entrou enquanto verificava
+  tela(temDono ? 'telaLogin' : 'telaPrimeiro');
+}
+
+onAuthStateChanged(auth, (u) => { S.user = u; tentativas = 0; reiniciarSessao(); });
+function reiniciarSessao() {
+  const u = S.user;
+  parar();
+  S.admin = null;
+  $('quem').textContent = '';
+  if (!u) { telaDeEntrada(); return; }
+  tela('telaCarregando');
+  // Escuta o próprio registro de organizadora.
+  unsubs.push(onSnapshot(doc(db, 'admins', u.uid), { includeMetadataChanges: true }, (snap) => {
+    // espera o servidor confirmar (uma gravação local ainda não vale para as regras)
+    if (snap.metadata?.hasPendingWrites || snap.metadata?.fromCache) return;
     if (snap.exists()) {
       const jaEra = !!S.admin;
       S.admin = snap.data();
+      $('quem').textContent = S.admin.name || '';
       if (!jaEra) iniciarPainel();
     } else {
       if (S.admin) { parar(); S.admin = null; toast('Seu acesso foi removido.', 'erro'); }
-      semAcesso();
+      if (S.criandoDono) return;
+      tela('telaSemAcesso');
     }
-  }, (e) => { console.error(e); semAcesso(); }));
-});
-
-async function semAcesso() {
-  const u = S.user;
-  $('semAcessoQuem').textContent = `Você entrou como ${u.displayName || ''} (${u.email || 'sem e-mail'}).`;
-  const box = $('semAcessoAcoes');
-  box.replaceChildren(el('p', { text: 'Verificando…' }));
-  tela('telaSemAcesso');
-  let dono = null, pedido = null;
-  try { dono = await getDoc(doc(db, 'meta', 'owner')); } catch (e) { console.error(e); }
-  if (dono && !dono.exists()) {
-    box.replaceChildren(
-      el('p', { text: 'Este painel ainda não tem responsável. Se você é quem está montando a rifa, configure sua conta como responsável. Depois você aprova o acesso das administradoras.' }),
-      el('button', { class: 'btn btn-verde btn-bloco', text: 'Sou o responsável: configurar minha conta', onclick: virarDono }),
-    );
-    return;
-  }
-  try { pedido = await getDoc(doc(db, 'requests', u.uid)); } catch (e) { console.error(e); }
-  if (pedido && pedido.exists()) {
-    box.replaceChildren(el('p', { text: 'Pedido de acesso enviado. Peça para quem já administra o painel aprovar em Ajustes. Esta tela abre o painel sozinha quando for aprovado.' }));
-  } else {
-    box.replaceChildren(
-      el('p', { text: 'Para usar o painel, solicite acesso. Quem já administra a rifa vai aprovar.' }),
-      el('button', { class: 'btn btn-verde btn-bloco', text: 'Solicitar acesso', onclick: async () => {
-        try {
-          await setDoc(doc(db, 'requests', u.uid), { name: u.displayName || '', email: u.email || '', at: Date.now() });
-          toast('Pedido enviado!'); semAcesso();
-        } catch (e) { toast(msgErro(e), 'erro'); }
-      } }),
-    );
-  }
-}
-
-async function virarDono() {
-  const u = S.user;
-  try {
-    const b = writeBatch(db);
-    b.set(doc(db, 'admins', u.uid), { name: u.displayName || u.email || 'Responsável', email: u.email || '', role: 'owner', at: Date.now() });
-    b.set(doc(db, 'meta', 'owner'), { uid: u.uid });
-    await b.commit();
-    toast('Pronto! Você é o responsável pelo painel.');
-  } catch (e) { toast(msgErro(e), 'erro'); semAcesso(); }
+  }, (e) => { console.error(e); if (!S.criandoDono) tela('telaSemAcesso'); }));
 }
 
 // ============ PAINEL ============
+let tentativas = 0;
+function falhaLeitura(e) {
+  console.error(e);
+  if (e?.code === 'permission-denied' && S.admin && tentativas < 3) {
+    tentativas++;
+    setTimeout(() => { parar(); S.admin = null; S.pub = null; S.pontosOk = false; reiniciarSessao(); }, 1500 * tentativas);
+  }
+}
 function iniciarPainel() {
   tela('telaCarregando');
   const u = S.user;
-  // atualiza nome/e-mail do próprio registro, se mudou
-  if (S.admin.name !== (u.displayName || S.admin.name) || S.admin.email !== (u.email || S.admin.email)) {
-    setDoc(doc(db, 'admins', u.uid), { ...S.admin, name: u.displayName || S.admin.name, email: u.email || S.admin.email }).catch(() => {});
-  }
   const timer = setTimeout(() => { if (!S.pub) toast('Demorando para carregar. Verifique a internet.', 'erro'); }, 10000);
   let pubOk = false;
   unsubs.push(onSnapshot(doc(db, 'public', 'state'), (snap) => {
@@ -140,21 +166,15 @@ function iniciarPainel() {
     S.points = novo; S.pontosOk = true;
     verificarConflitoAoVivo();
     renderTudo();
-  }, (e) => console.error(e)));
+  }, falhaLeitura));
   unsubs.push(onSnapshot(collection(db, 'admins'), (qs) => {
     S.admins = new Map(); qs.forEach((d) => S.admins.set(d.id, d.data()));
     renderTudo();
-  }, (e) => console.error(e)));
+  }, falhaLeitura));
   unsubs.push(onSnapshot(doc(db, 'meta', 'owner'), (s) => { S.ownerUid = s.exists() ? s.data().uid : null; renderAjustes(); }, () => {}));
-  unsubs.push(onSnapshot(collection(db, 'requests'), (qs) => {
-    S.pedidos = []; qs.forEach((d) => S.pedidos.push({ uid: d.id, ...d.data() }));
-    renderAjustes();
-    const n = S.pedidos.length;
-    document.querySelector('[data-aba="ajustes"]').innerHTML = `<span>⚙</span>Ajustes${n ? ` (${n})` : ''}`;
-  }, (e) => console.error(e)));
   unsubs.push(onSnapshot(collection(db, 'draws'), (qs) => {
     S.draws = {}; qs.forEach((d) => { S.draws[d.id] = d.data(); }); renderSorteio();
-  }, (e) => console.error(e)));
+  }, falhaLeitura));
   assinarLog();
 }
 
@@ -162,7 +182,7 @@ function assinarLog() {
   if (S.unsubLog) S.unsubLog();
   S.unsubLog = onSnapshot(query(collection(db, 'log'), orderBy('at', 'desc'), limit(S.logLimite)), (qs) => {
     S.log = []; qs.forEach((d) => S.log.push(d.data())); renderLog();
-  }, (e) => console.error(e));
+  }, falhaLeitura);
   unsubs.push(() => S.unsubLog && S.unsubLog());
 }
 $('maisLog').addEventListener('click', () => { S.logLimite += 200; assinarLog(); });
@@ -206,10 +226,12 @@ function renderResumo() {
     card('', c.total, 'Total'), card('D', c.D, 'Disponíveis'), card('R', c.R, 'Reservados'), card('V', c.V, 'Vendidos'),
     card('din', brl(c.V * RIFA.preco), 'Arrecadado'), card('din', brl(c.R * RIFA.preco), 'Pendente'),
   );
-  const porVend = new Map();
-  for (const [n, p] of S.points) if (p.status === 'V' && statusDe(n) === 'V') porVend.set(p.seller || '?', (porVend.get(p.seller || '?') || 0) + 1);
+  const porVend = new Map(); const nomesVend = new Map();
+  for (const [n, p] of S.points) if (p.status === 'V' && statusDe(n) === 'V') {
+    const kk = p.seller || '?'; porVend.set(kk, (porVend.get(kk) || 0) + 1); if (p.sellerName) nomesVend.set(kk, p.sellerName);
+  }
   const chips = [...porVend.entries()].sort((a, b) => b[1] - a[1]).map(([uid, q]) =>
-    el('span', { text: `${uid === '?' ? 'Sem vendedora' : nomeAdmin(uid)}: ${q} vendido${q > 1 ? 's' : ''} (${brl(q * RIFA.preco)})` }));
+    el('span', { text: `${uid === '?' ? 'Sem vendedora' : nomeAdmin(uid, nomesVend.get(uid))}: ${q} vendido${q > 1 ? 's' : ''} (${brl(q * RIFA.preco)})` }));
   const nAnt = [...S.points.values()].filter(antigo).length;
   if (nAnt) chips.push(el('span', { class: 'alerta', role: 'button', tabindex: '0', style: 'cursor:pointer', text: `${nAnt} reserva${nAnt > 1 ? 's' : ''} com mais de ${prazo()} dias · ver`, onclick: () => document.querySelector('#filtros [data-f="antigo"]').click() }));
   $('porAdmin').replaceChildren(...chips);
@@ -422,7 +444,7 @@ function atualizarMetaFicha() {
     linhas.push(`Reservado em ${fmtDataHora(p.reservedAt)} (${dias === 0 ? 'hoje' : dias === 1 ? 'há 1 dia' : `há ${dias} dias`}).`);
   }
   if (p.status === 'V' && p.soldAt) linhas.push(`Venda registrada em ${fmtDataHora(p.soldAt)}.`);
-  if (p.updatedAt) linhas.push(`Última alteração: ${nomeAdmin(p.updatedBy)}, ${fmtDataHora(p.updatedAt)}.`);
+  if (p.updatedAt) linhas.push(`Última alteração: ${nomeAdmin(p.updatedBy, p.updatedByName)}, ${fmtDataHora(p.updatedAt)}.`);
   meta.textContent = linhas.join(' ') || 'Nenhuma alteração registrada ainda.';
   meta.classList.toggle('velho', antigo(p));
 }
@@ -436,7 +458,7 @@ function verificarConflitoAoVivo() {
 }
 function mostrarConflito(nums) {
   const box = $('fConflito'); if (!box) return;
-  const desc = nums.map((n) => { const p = pontoDe(n); return `${P(n)} (agora ${ST_NOME[p.status || 'D'].toLowerCase()}${p.buyer && p.status !== 'D' ? ', ' + p.buyer : ''}, por ${nomeAdmin(p.updatedBy)} às ${fmtDataHora(p.updatedAt).split(' ')[1] || ''})`; }).join('; ');
+  const desc = nums.map((n) => { const p = pontoDe(n); return `${P(n)} (agora ${ST_NOME[p.status || 'D'].toLowerCase()}${p.buyer && p.status !== 'D' ? ', ' + p.buyer : ''}, por ${nomeAdmin(p.updatedBy, p.updatedByName)} às ${fmtDataHora(p.updatedAt).split(' ')[1] || ''})`; }).join('; ');
   box.replaceChildren(el('div', { class: 'conflito' },
     el('div', { text: `Atenção: ${nums.length > 1 ? 'estes pontos foram alterados' : 'este ponto foi alterado'} por outra pessoa enquanto você editava: ${desc}. Nada do que você digitou foi salvo.` }),
     el('button', { class: 'btn btn-claro btn-bloco', text: 'Recarregar com os dados atuais', onclick: () => {
@@ -509,7 +531,7 @@ async function salvarFicha() {
 }
 
 async function aplicar(nums, alvo, dados, vs) {
-  const uid = S.user.uid; const byName = S.admin.name || S.user.displayName || '';
+  const uid = S.user.uid; const byName = S.admin.name || '';
   await runTransaction(db, async (tx) => {
     const sRef = doc(db, 'public', 'state');
     const sSnap = await tx.get(sRef);
@@ -527,13 +549,13 @@ async function aplicar(nums, alvo, dados, vs) {
     nums.forEach((n, i) => {
       const cur = atuais[i]; const de = cur.status || 'D';
       const novo = alvo === 'D'
-        ? { status: 'D', v: (cur.v || 0) + 1, updatedAt: agora, updatedBy: uid }
+        ? { status: 'D', v: (cur.v || 0) + 1, updatedAt: agora, updatedBy: uid, updatedByName: byName }
         : {
-          status: alvo, buyer: dados.buyer, phone: dados.phone, seller: dados.seller, obs: dados.obs,
+          status: alvo, buyer: dados.buyer, phone: dados.phone, seller: dados.seller, sellerName: nomeAdmin(dados.seller, ''), obs: dados.obs,
           payMethod: alvo === 'V' ? dados.payMethod : '', payDate: alvo === 'V' ? dados.payDate : '',
           reservedAt: alvo === 'R' ? (de === 'R' && cur.reservedAt ? cur.reservedAt : agora) : (cur.reservedAt || null),
           soldAt: alvo === 'V' ? (de === 'V' && cur.soldAt ? cur.soldAt : agora) : null,
-          v: (cur.v || 0) + 1, updatedAt: agora, updatedBy: uid,
+          v: (cur.v || 0) + 1, updatedAt: agora, updatedBy: uid, updatedByName: byName,
         };
       tx.set(refs[i], novo);
       grid[n - 1] = alvo;
@@ -558,7 +580,7 @@ function mensagem(nome, nums, status) {
   const plural = nums.length > 1;
   const valor = brl(nums.length * RIFA.preco);
   const data = S.pub?.drawDate ? fmtData(S.pub.drawDate) : '';
-  const eu = primeiroNome(S.admin?.name || S.user?.displayName);
+  const eu = primeiroNome(S.admin?.name);
   const oi = `Olá, ${primeiroNome(nome)}! ${eu ? `Aqui é ${eu}, da` : 'Aqui é da'} Ação entre Amigos do Núcleo Cajueiro Pequenino.`;
   if (status === 'V') {
     return `${oi}\n\nConfirmamos o pagamento ${plural ? 'dos números' : 'do número'} ${lista} (${valor}). ${plural ? 'Eles já estão' : 'Ele já está'} concorrendo ao drone e ao kit de pedras ornamentais.${data ? `\n\nO sorteio será em ${data}.` : ''} Boa sorte!`;
@@ -786,14 +808,9 @@ function renderAjustes() {
   const souDono = S.ownerUid === S.user?.uid;
   const adms = [...S.admins.entries()].sort((a, b) => (a[1].role === 'owner' ? -1 : 0) - (b[1].role === 'owner' ? -1 : 0));
   $('listaAdmins').replaceChildren(...adms.map(([uid, a]) => el('div', { class: 'adm' },
-    el('div', {}, el('b', { text: (a.name || 'Sem nome') + (uid === S.user.uid ? ' (você)' : '') }), el('small', { text: (a.email || '') + (a.role === 'owner' ? ' · responsável' : '') })),
+    el('div', {}, el('b', { text: (a.name || 'Sem nome') + (uid === S.user.uid ? ' (você)' : '') }),
+      el('small', { text: `usuário: ${a.usuario || '?'}` + (a.role === 'owner' ? ' · responsável' : '') })),
     souDono && uid !== S.user.uid ? el('button', { class: 'btn btn-perigo btn-peq', text: 'Remover', onclick: () => removerAdmin(uid, a) }) : null)));
-  $('tituloPedidos').classList.toggle('oculto', !S.pedidos.length);
-  $('listaPedidos').replaceChildren(...S.pedidos.map((r) => el('div', { class: 'adm' },
-    el('div', {}, el('b', { text: r.name || 'Sem nome' }), el('small', { text: `${r.email || ''} · pediu em ${fmtDataHora(r.at)}` })),
-    el('div', { style: 'display:flex;gap:6px' },
-      el('button', { class: 'btn btn-verde btn-peq', text: 'Aprovar', onclick: () => aprovar(r) }),
-      el('button', { class: 'btn btn-perigo btn-peq', text: 'Recusar', onclick: () => recusar(r) })))));
   const urlPub = new URL('../', location.href).href;
   $('linkPub').textContent = urlPub;
 }
@@ -850,25 +867,61 @@ $('salvarPrazo').addEventListener('click', async () => {
   } catch (e) { toast(msgErro(e), 'erro'); }
 });
 
-async function aprovar(r) {
+// Cria o login de uma organizadora sem deslogar quem está criando (instância separada, só em memória).
+let authCriador = null;
+function getAuthCriador() {
+  if (!authCriador) authCriador = initializeAuth(initializeApp(firebaseConfig, 'criador-de-logins'), { persistence: inMemoryPersistence });
+  return authCriador;
+}
+$('formNovoLogin').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const nome = $('nlNome').value.trim().replace(/\s+/g, ' '), u = $('nlUsuario').value, senha = $('nlSenha').value;
+  const erro = (m) => { $('nlErro').textContent = m; };
+  if (!nome) return erro('Informe o nome.');
+  if (!usuarioValido(u)) return erro('Usuário: de 2 a 30 letras ou números, sem espaços nem acentos.');
+  if (senha.length < 6) return erro('A senha precisa ter pelo menos 6 caracteres.');
+  erro('');
+  const b = $('btnNovoLogin'); b.disabled = true; b.textContent = 'Criando…';
+  const ac = getAuthCriador();
   try {
-    const b = writeBatch(db);
-    b.set(doc(db, 'admins', r.uid), { name: r.name || r.email || 'Administradora', email: r.email || '', role: 'admin', at: Date.now() });
-    b.delete(doc(db, 'requests', r.uid));
-    b.set(doc(collection(db, 'log')), { at: Date.now(), by: S.user.uid, byName: S.admin.name, type: 'admin', detail: `Acesso aprovado: ${r.name || r.email}` });
-    await b.commit();
-    toast(`${r.name || 'Pessoa'} agora tem acesso.`);
-  } catch (e) { toast(msgErro(e), 'erro'); }
-}
-async function recusar(r) {
-  const ok = await confirmar('Recusar pedido?', `${r.name || r.email} não terá acesso ao painel.`, 'Recusar');
-  if (!ok) return;
-  try { await deleteDoc(doc(db, 'requests', r.uid)); } catch (e) { toast(msgErro(e), 'erro'); }
-}
+    const cred = await createUserWithEmailAndPassword(ac, emailDe(u), senha);
+    const uid = cred.user.uid;
+    await signOut(ac);
+    const lote = writeBatch(db);
+    lote.set(doc(db, 'admins', uid), { name: nome, usuario: limpaUsuario(u), role: 'admin', at: Date.now(), createdBy: S.user.uid });
+    lote.set(doc(collection(db, 'log')), { at: Date.now(), by: S.user.uid, byName: S.admin.name, type: 'admin', detail: `Login criado: ${nome} (usuário ${limpaUsuario(u)})` });
+    await lote.commit();
+    $('formNovoLogin').reset();
+    toast(`Login criado! Usuário: ${limpaUsuario(u)}`);
+  } catch (err) {
+    erro(msgErro(err));
+    try { await signOut(ac); } catch {}
+  } finally { b.disabled = false; b.textContent = 'Criar login'; }
+});
+
+$('formSenha').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const atual = $('msAtual').value, n1 = $('msNova').value, n2 = $('msNova2').value;
+  const erro = (m) => { $('msErro').textContent = m; };
+  if (n1.length < 6) return erro('A nova senha precisa ter pelo menos 6 caracteres.');
+  if (n1 !== n2) return erro('As duas senhas novas não são iguais.');
+  erro('');
+  const b = $('btnSenha'); b.disabled = true; b.textContent = 'Salvando…';
+  try {
+    const u = auth.currentUser;
+    await reauthenticateWithCredential(u, EmailAuthProvider.credential(u.email, atual));
+    await updatePassword(u, n1);
+    $('formSenha').reset();
+    toast('Senha trocada!');
+  } catch (err) {
+    erro(err?.code === 'auth/invalid-credential' || err?.code === 'auth/wrong-password' ? 'A senha atual está errada.' : msgErro(err));
+  } finally { b.disabled = false; b.textContent = 'Salvar nova senha'; }
+});
+
 async function removerAdmin(uid, a) {
-  const ok = await confirmar('Remover acesso?', `${a.name || a.email} não poderá mais usar o painel. Os registros feitos por ela continuam no histórico.`, 'Remover acesso');
+  const ok = await confirmar('Remover acesso?', `${a.name || a.usuario} não poderá mais usar o painel. Os registros feitos por ela continuam no histórico.`, 'Remover acesso');
   if (!ok) return;
-  try { await deleteDoc(doc(db, 'admins', uid)); await logConfig(`Acesso removido: ${a.name || a.email}`, 'admin'); } catch (e) { toast(msgErro(e), 'erro'); }
+  try { await deleteDoc(doc(db, 'admins', uid)); await logConfig(`Acesso removido: ${a.name || a.usuario}`, 'admin'); } catch (e) { toast(msgErro(e), 'erro'); }
 }
 
 $('copiarLinkPub').addEventListener('click', async () => { const ok = await copiar($('linkPub').textContent); toast(ok ? 'Link copiado!' : 'Copie manualmente.', ok ? '' : 'erro'); });
@@ -888,10 +941,10 @@ $('csvPontos').addEventListener('click', () => {
   const L = [['Número', 'Status', 'Comprador', 'Telefone', 'Quem vendeu', 'Forma de pagamento', 'Data do pagamento', 'Reservado em', 'Venda registrada em', 'Observações', 'Última alteração', 'Alterado por']];
   for (let n = 1; n <= S.pub.total; n++) {
     const s = statusDe(n); const p = pontoDe(n); const ocupado = s !== 'D';
-    L.push([P(n), ST_NOME[s], ocupado ? p.buyer : '', ocupado ? p.phone : '', ocupado && p.seller ? nomeAdmin(p.seller) : '',
+    L.push([P(n), ST_NOME[s], ocupado ? p.buyer : '', ocupado ? p.phone : '', ocupado && p.seller ? nomeAdmin(p.seller, p.sellerName) : '',
       s === 'V' ? (p.payMethod === 'dinheiro' ? 'Dinheiro' : 'PIX') : '', s === 'V' ? fmtData(p.payDate) : '',
       s === 'R' ? fmtDataHora(p.reservedAt) : '', s === 'V' ? fmtDataHora(p.soldAt) : '', ocupado ? p.obs : '',
-      fmtDataHora(p.updatedAt), p.updatedBy ? nomeAdmin(p.updatedBy) : '']);
+      fmtDataHora(p.updatedAt), p.updatedBy ? nomeAdmin(p.updatedBy, p.updatedByName) : '']);
   }
   const c = contar(S.pub.grid);
   L.push([]); L.push(['Resumo', `Total ${c.total}`, `Disponíveis ${c.D}`, `Reservados ${c.R}`, `Vendidos ${c.V}`, `Arrecadado ${brl(c.V * RIFA.preco)}`, `Pendente ${brl(c.R * RIFA.preco)}`]);

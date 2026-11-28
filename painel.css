@@ -130,3 +130,7 @@ button.pt { padding: 0; }
 @keyframes pop { 0% { transform: scale(.6); } 60% { transform: scale(1.12); } 100% { transform: scale(1); } }
 .sorteio-tela .faixa-teste { font-size: 18px; margin-bottom: 14px; }
 .sorteio-tela .rodape-s { font-size: 14px; opacity: .85; margin-bottom: 18px; }
+.login .campo { text-align: left; }
+.ver-senha { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 700; margin: -2px 0 12px; text-align: left; }
+.ver-senha input { width: 20px; height: 20px; accent-color: var(--verde); }
+input[type=password] { width: 100%; min-height: 50px; border: 2px solid var(--linha); border-radius: 12px; padding: 10px 14px; background: #fff; font-size: 16px; }

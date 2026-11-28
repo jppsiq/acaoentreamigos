@@ -65,7 +65,7 @@ service cloud.firestore {
     // ---------- Administradoras ----------
     match /admins/{uid} {
       allow read: if ehAdmin() || (logado() && request.auth.uid == uid);
-      // aprovar alguém (outra administradora) ou configurar o primeiro responsável
+      // criar o acesso de uma organizadora ou configurar o primeiro responsável
       allow create: if (ehAdmin() && request.resource.data.role == 'admin')
         || (logado() && request.auth.uid == uid && request.resource.data.role == 'owner'
             && !exists(/databases/$(database)/documents/meta/owner)
@@ -75,16 +75,9 @@ service cloud.firestore {
       allow delete: if ehDono() && request.auth.uid != uid;
     }
     match /meta/owner {
-      allow read: if logado();
+      allow read: if true; // só indica se o painel já tem responsável
       allow create: if logado() && request.resource.data.uid == request.auth.uid
         && existsAfter(/databases/$(database)/documents/admins/$(request.auth.uid));
-    }
-
-    // ---------- Pedidos de acesso ----------
-    match /requests/{uid} {
-      allow read: if ehAdmin() || (logado() && request.auth.uid == uid);
-      allow create, update: if logado() && request.auth.uid == uid;
-      allow delete: if ehAdmin() || (logado() && request.auth.uid == uid);
     }
   }
 }
