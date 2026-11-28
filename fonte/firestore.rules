@@ -1,0 +1,90 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function logado() { return request.auth != null; }
+    function ehAdmin() { return logado() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)); }
+    function ehDono() { return logado() && exists(/databases/$(database)/documents/meta/owner)
+                          && get(/databases/$(database)/documents/meta/owner).data.uid == request.auth.uid; }
+    function vendasFechadas() {
+      return exists(/databases/$(database)/documents/public/state)
+        && get(/databases/$(database)/documents/public/state).data.salesClosed == true;
+    }
+    // O caractere da posição (num - 1) da grade é 'V'?
+    function vendido(grid, num) {
+      return num is int && num >= 1 && num <= grid.size()
+        && grid.matches('^(?:.{100}){' + string(math.floor((num - 1) / 100)) + '}.{' + string((num - 1) % 100) + '}V.*$');
+    }
+
+    // ---------- Estado público (sem dados pessoais): leitura aberta ----------
+    match /public/state {
+      allow read: if true;
+      allow create: if ehAdmin()
+        && request.resource.data.salesClosed == false
+        && request.resource.data.grid.size() == request.resource.data.total
+        && request.resource.data.results.first == null
+        && request.resource.data.results.second == null;
+      allow update: if ehAdmin() && atualizacaoValida(resource.data, request.resource.data);
+    }
+    function atualizacaoValida(o, n) {
+      return n.keys().hasAll(['total', 'grid', 'salesClosed', 'results'])
+        && n.total is int && n.total >= 1 && n.total <= 5000
+        && n.grid is string && n.grid.size() == n.total && n.grid.matches('^[DRV]*$')
+        // encerrar vendas é definitivo; depois disso grade e total não mudam
+        && (o.salesClosed != true || (n.salesClosed == true && n.grid == o.grid && n.total == o.total && n.closedAt == o.closedAt))
+        // cada prêmio é sorteado uma vez só
+        && (o.results.first == null || n.results.first == o.results.first)
+        && (o.results.second == null || n.results.second == o.results.second)
+        && (n.results.first == null || o.results.first != null
+            || (n.salesClosed == true && o.salesClosed == true && vendido(n.grid, n.results.first.number)))
+        && (n.results.second == null || o.results.second != null
+            || (n.results.first != null && o.results.first != null
+                && n.results.second.number != n.results.first.number
+                && vendido(n.grid, n.results.second.number)));
+    }
+
+    // ---------- Fichas dos pontos (nome, telefone...): só administradoras ----------
+    match /points/{num} {
+      allow read: if ehAdmin();
+      allow write: if ehAdmin() && !vendasFechadas();
+    }
+
+    // ---------- Histórico: só cria, nunca edita nem apaga ----------
+    match /log/{id} {
+      allow read: if ehAdmin();
+      allow create: if ehAdmin() && request.resource.data.by == request.auth.uid;
+    }
+
+    // ---------- Registro dos sorteios: gravado uma vez, permanente ----------
+    match /draws/{premio} {
+      allow read: if ehAdmin();
+      allow create: if ehAdmin() && premio in ['first', 'second'] && request.resource.data.by == request.auth.uid
+        && getAfter(/databases/$(database)/documents/public/state).data.results[premio].number == request.resource.data.number;
+    }
+
+    // ---------- Administradoras ----------
+    match /admins/{uid} {
+      allow read: if ehAdmin() || (logado() && request.auth.uid == uid);
+      // aprovar alguém (outra administradora) ou configurar o primeiro responsável
+      allow create: if (ehAdmin() && request.resource.data.role == 'admin')
+        || (logado() && request.auth.uid == uid && request.resource.data.role == 'owner'
+            && !exists(/databases/$(database)/documents/meta/owner)
+            && getAfter(/databases/$(database)/documents/meta/owner).data.uid == uid);
+      // cada uma pode atualizar o próprio nome/e-mail, sem mudar o papel
+      allow update: if ehAdmin() && request.auth.uid == uid && request.resource.data.role == resource.data.role;
+      allow delete: if ehDono() && request.auth.uid != uid;
+    }
+    match /meta/owner {
+      allow read: if logado();
+      allow create: if logado() && request.resource.data.uid == request.auth.uid
+        && existsAfter(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    // ---------- Pedidos de acesso ----------
+    match /requests/{uid} {
+      allow read: if ehAdmin() || (logado() && request.auth.uid == uid);
+      allow create, update: if logado() && request.auth.uid == uid;
+      allow delete: if ehAdmin() || (logado() && request.auth.uid == uid);
+    }
+  }
+}

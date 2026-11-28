@@ -1,0 +1,909 @@
+import { getAuth, GoogleAuthProvider, onAuthStateChanged, signInWithPopup, signInWithRedirect, getRedirectResult, signOut } from 'firebase/auth';
+import { doc, collection, query, orderBy, limit, onSnapshot, runTransaction, getDoc, getDocs, setDoc, deleteDoc, writeBatch } from 'firebase/firestore';
+import { app, db, RIFA, ST_NOME, pad, brl, fmtData, fmtDataHora, hojeISO, contar, el, randomInt, copiar, toast } from './common.js';
+
+const auth = getAuth(app);
+const $ = (id) => document.getElementById(id);
+const DIA = 86400000;
+
+const S = {
+  user: null, admin: null, ownerUid: null,
+  pub: null, points: new Map(), admins: new Map(), pedidos: [], log: [], logLimite: 200, draws: {},
+  aba: 'pontos', filtro: 'todos', busca: '', selecionando: false, sel: new Set(),
+  ficha: null, // { tipo:'um'|'lote', nums:[...], vs: Map, ... }
+  salvando: false,
+};
+let unsubs = [];
+const parar = () => { unsubs.forEach((u) => u()); unsubs = []; };
+
+class Erro extends Error { constructor(code, msg, extra) { super(msg); this.code = code; this.extra = extra; } }
+const k = (n) => String(n).padStart(4, '0'); // id do documento do ponto
+const P = (n) => pad(n, S.pub?.total || 350);
+const nomeAdmin = (uid) => (S.admins.get(uid)?.name || 'Alguém');
+const primeiroNome = (s) => (s || '').trim().split(/\s+/)[0] || '';
+const normaliza = (s) => (s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+const pontoDe = (n) => S.points.get(n) || { status: 'D', v: 0 };
+const statusDe = (n) => (S.pub?.grid?.[n - 1]) || 'D';
+const prazo = () => S.pub?.staleDays || RIFA.prazoReservaInicial;
+const antigo = (p) => p.status === 'R' && p.reservedAt && Date.now() - p.reservedAt > prazo() * DIA;
+const fechado = () => !!S.pub?.salesClosed;
+const listaNums = (nums) => { const a = nums.map(P); return a.length <= 1 ? a.join('') : a.slice(0, -1).join(', ') + ' e ' + a[a.length - 1]; };
+function msgErro(e) {
+  if (e?.code === 'permission-denied') return 'Sem permissão para esta ação.';
+  if (e?.code === 'unavailable') return 'Sem conexão com a internet. Tente de novo.';
+  return e?.message || 'Algo deu errado.';
+}
+
+// ============ TELAS / LOGIN ============
+function tela(id) {
+  ['telaCarregando', 'telaLogin', 'telaSemAcesso', 'telaIniciar', 'app'].forEach((t) => $(t).classList.toggle('oculto', t !== id));
+  $('nav').classList.toggle('oculto', id !== 'app');
+  if (id !== 'app') $('barraSel').classList.add('oculto');
+}
+
+$('btnEntrar').addEventListener('click', async () => {
+  const prov = new GoogleAuthProvider();
+  prov.setCustomParameters({ prompt: 'select_account' });
+  try { await signInWithPopup(auth, prov); }
+  catch (e) {
+    if (e?.code === 'auth/popup-blocked' || e?.code === 'auth/operation-not-supported-in-this-environment') {
+      try { await signInWithRedirect(auth, prov); } catch (e2) { toast(msgErro(e2), 'erro'); }
+    } else if (e?.code !== 'auth/popup-closed-by-user' && e?.code !== 'auth/cancelled-popup-request') toast('Não foi possível entrar: ' + msgErro(e), 'erro');
+  }
+});
+getRedirectResult(auth).catch(() => {});
+document.querySelectorAll('[data-sair]').forEach((b) => b.addEventListener('click', async () => { parar(); await signOut(auth); }));
+
+onAuthStateChanged(auth, (u) => {
+  parar();
+  S.user = u; S.admin = null;
+  $('quem').textContent = u ? (u.displayName || u.email || '') : '';
+  if (!u) { tela('telaLogin'); return; }
+  tela('telaCarregando');
+  // Escuta o próprio registro de administradora: entra assim que for aprovada.
+  unsubs.push(onSnapshot(doc(db, 'admins', u.uid), (snap) => {
+    if (snap.exists()) {
+      const jaEra = !!S.admin;
+      S.admin = snap.data();
+      if (!jaEra) iniciarPainel();
+    } else {
+      if (S.admin) { parar(); S.admin = null; toast('Seu acesso foi removido.', 'erro'); }
+      semAcesso();
+    }
+  }, (e) => { console.error(e); semAcesso(); }));
+});
+
+async function semAcesso() {
+  const u = S.user;
+  $('semAcessoQuem').textContent = `Você entrou como ${u.displayName || ''} (${u.email || 'sem e-mail'}).`;
+  const box = $('semAcessoAcoes');
+  box.replaceChildren(el('p', { text: 'Verificando…' }));
+  tela('telaSemAcesso');
+  let dono = null, pedido = null;
+  try { dono = await getDoc(doc(db, 'meta', 'owner')); } catch (e) { console.error(e); }
+  if (dono && !dono.exists()) {
+    box.replaceChildren(
+      el('p', { text: 'Este painel ainda não tem responsável. Se você é quem está montando a rifa, configure sua conta como responsável. Depois você aprova o acesso das administradoras.' }),
+      el('button', { class: 'btn btn-verde btn-bloco', text: 'Sou o responsável: configurar minha conta', onclick: virarDono }),
+    );
+    return;
+  }
+  try { pedido = await getDoc(doc(db, 'requests', u.uid)); } catch (e) { console.error(e); }
+  if (pedido && pedido.exists()) {
+    box.replaceChildren(el('p', { text: 'Pedido de acesso enviado. Peça para quem já administra o painel aprovar em Ajustes. Esta tela abre o painel sozinha quando for aprovado.' }));
+  } else {
+    box.replaceChildren(
+      el('p', { text: 'Para usar o painel, solicite acesso. Quem já administra a rifa vai aprovar.' }),
+      el('button', { class: 'btn btn-verde btn-bloco', text: 'Solicitar acesso', onclick: async () => {
+        try {
+          await setDoc(doc(db, 'requests', u.uid), { name: u.displayName || '', email: u.email || '', at: Date.now() });
+          toast('Pedido enviado!'); semAcesso();
+        } catch (e) { toast(msgErro(e), 'erro'); }
+      } }),
+    );
+  }
+}
+
+async function virarDono() {
+  const u = S.user;
+  try {
+    const b = writeBatch(db);
+    b.set(doc(db, 'admins', u.uid), { name: u.displayName || u.email || 'Responsável', email: u.email || '', role: 'owner', at: Date.now() });
+    b.set(doc(db, 'meta', 'owner'), { uid: u.uid });
+    await b.commit();
+    toast('Pronto! Você é o responsável pelo painel.');
+  } catch (e) { toast(msgErro(e), 'erro'); semAcesso(); }
+}
+
+// ============ PAINEL ============
+function iniciarPainel() {
+  tela('telaCarregando');
+  const u = S.user;
+  // atualiza nome/e-mail do próprio registro, se mudou
+  if (S.admin.name !== (u.displayName || S.admin.name) || S.admin.email !== (u.email || S.admin.email)) {
+    setDoc(doc(db, 'admins', u.uid), { ...S.admin, name: u.displayName || S.admin.name, email: u.email || S.admin.email }).catch(() => {});
+  }
+  const timer = setTimeout(() => { if (!S.pub) toast('Demorando para carregar. Verifique a internet.', 'erro'); }, 10000);
+  let pubOk = false;
+  unsubs.push(onSnapshot(doc(db, 'public', 'state'), (snap) => {
+    clearTimeout(timer);
+    if (!snap.exists()) { S.pub = null; tela('telaIniciar'); return; }
+    S.pub = snap.data();
+    if (!pubOk) { pubOk = true; tela('app'); }
+    else if (!$('telaIniciar').classList.contains('oculto')) tela('app');
+    renderTudo();
+  }, (e) => { console.error(e); toast(msgErro(e), 'erro'); }));
+  unsubs.push(onSnapshot(collection(db, 'points'), (qs) => {
+    const novo = new Map();
+    qs.forEach((d) => novo.set(Number(d.id), d.data()));
+    S.points = novo; S.pontosOk = true;
+    verificarConflitoAoVivo();
+    renderTudo();
+  }, (e) => console.error(e)));
+  unsubs.push(onSnapshot(collection(db, 'admins'), (qs) => {
+    S.admins = new Map(); qs.forEach((d) => S.admins.set(d.id, d.data()));
+    renderTudo();
+  }, (e) => console.error(e)));
+  unsubs.push(onSnapshot(doc(db, 'meta', 'owner'), (s) => { S.ownerUid = s.exists() ? s.data().uid : null; renderAjustes(); }, () => {}));
+  unsubs.push(onSnapshot(collection(db, 'requests'), (qs) => {
+    S.pedidos = []; qs.forEach((d) => S.pedidos.push({ uid: d.id, ...d.data() }));
+    renderAjustes();
+    const n = S.pedidos.length;
+    document.querySelector('[data-aba="ajustes"]').innerHTML = `<span>⚙</span>Ajustes${n ? ` (${n})` : ''}`;
+  }, (e) => console.error(e)));
+  unsubs.push(onSnapshot(collection(db, 'draws'), (qs) => {
+    S.draws = {}; qs.forEach((d) => { S.draws[d.id] = d.data(); }); renderSorteio();
+  }, (e) => console.error(e)));
+  assinarLog();
+}
+
+function assinarLog() {
+  if (S.unsubLog) S.unsubLog();
+  S.unsubLog = onSnapshot(query(collection(db, 'log'), orderBy('at', 'desc'), limit(S.logLimite)), (qs) => {
+    S.log = []; qs.forEach((d) => S.log.push(d.data())); renderLog();
+  }, (e) => console.error(e));
+  unsubs.push(() => S.unsubLog && S.unsubLog());
+}
+$('maisLog').addEventListener('click', () => { S.logLimite += 200; assinarLog(); });
+
+$('btnIniciar').addEventListener('click', async () => {
+  try {
+    await runTransaction(db, async (tx) => {
+      const ref = doc(db, 'public', 'state');
+      const s = await tx.get(ref);
+      if (s.exists()) return;
+      tx.set(ref, {
+        total: RIFA.totalInicial, grid: 'D'.repeat(RIFA.totalInicial), drawDate: RIFA.dataSorteioInicial,
+        staleDays: RIFA.prazoReservaInicial, salesClosed: false, closedAt: null,
+        results: { first: null, second: null }, updatedAt: Date.now(),
+      });
+      tx.set(doc(collection(db, 'log')), { at: Date.now(), by: S.user.uid, byName: S.admin.name, type: 'config', detail: `Rifa iniciada com ${RIFA.totalInicial} pontos` });
+    });
+  } catch (e) { toast(msgErro(e), 'erro'); }
+});
+
+// Navegação
+document.querySelectorAll('#nav button').forEach((b) => b.addEventListener('click', () => {
+  S.aba = b.dataset.aba;
+  document.querySelectorAll('#nav button').forEach((x) => x.classList.toggle('ativo', x === b));
+  document.querySelectorAll('.aba').forEach((a) => a.classList.toggle('oculto', a.id !== 'aba-' + S.aba));
+  if (S.aba !== 'pontos') sairSelecao();
+  window.scrollTo(0, 0);
+}));
+
+function renderTudo() {
+  if (!S.pub) return;
+  renderResumo(); renderGrade(); renderCompradores(); renderSorteio(); renderAjustes(); renderLog();
+  if (S.ficha && !S.salvando) atualizarMetaFicha();
+}
+
+// ============ RESUMO ============
+function renderResumo() {
+  const c = contar(S.pub.grid);
+  const card = (cls, v, r) => el('div', { class: 'r ' + cls }, el('b', { text: v }), el('small', { text: r }));
+  $('resumo').replaceChildren(
+    card('', c.total, 'Total'), card('D', c.D, 'Disponíveis'), card('R', c.R, 'Reservados'), card('V', c.V, 'Vendidos'),
+    card('din', brl(c.V * RIFA.preco), 'Arrecadado'), card('din', brl(c.R * RIFA.preco), 'Pendente'),
+  );
+  const porVend = new Map();
+  for (const [n, p] of S.points) if (p.status === 'V' && statusDe(n) === 'V') porVend.set(p.seller || '?', (porVend.get(p.seller || '?') || 0) + 1);
+  const chips = [...porVend.entries()].sort((a, b) => b[1] - a[1]).map(([uid, q]) =>
+    el('span', { text: `${uid === '?' ? 'Sem vendedora' : nomeAdmin(uid)}: ${q} vendido${q > 1 ? 's' : ''} (${brl(q * RIFA.preco)})` }));
+  const nAnt = [...S.points.values()].filter(antigo).length;
+  if (nAnt) chips.push(el('span', { class: 'alerta', role: 'button', tabindex: '0', style: 'cursor:pointer', text: `${nAnt} reserva${nAnt > 1 ? 's' : ''} com mais de ${prazo()} dias · ver`, onclick: () => document.querySelector('#filtros [data-f="antigo"]').click() }));
+  $('porAdmin').replaceChildren(...chips);
+  $('avisoFechado').classList.toggle('oculto', !fechado());
+  $('btnSelecionar').classList.toggle('oculto', fechado());
+}
+
+// ============ GRADE ============
+$('busca').addEventListener('input', (e) => { S.busca = e.target.value; renderGrade(); });
+document.querySelectorAll('#filtros button').forEach((b) => b.addEventListener('click', () => {
+  S.filtro = b.dataset.f;
+  document.querySelectorAll('#filtros button').forEach((x) => x.classList.toggle('ativo', x === b));
+  renderGrade();
+}));
+
+function passaFiltro(n) {
+  const s = statusDe(n);
+  const p = pontoDe(n);
+  if (S.filtro === 'antigo') { if (!(s === 'R' && antigo(p))) return false; }
+  else if (S.filtro !== 'todos' && s !== S.filtro) return false;
+  const b = S.busca.trim();
+  if (!b) return true;
+  if (/^\d+$/.test(b)) return String(n) === String(Number(b)) || P(n).includes(b);
+  return s !== 'D' && normaliza(p.buyer).includes(normaliza(b));
+}
+
+function renderGrade() {
+  if (!S.pub) return;
+  const total = S.pub.total;
+  const frag = document.createDocumentFragment();
+  let mostrados = 0;
+  for (let n = 1; n <= total; n++) {
+    if (!passaFiltro(n)) continue;
+    mostrados++;
+    const s = statusDe(n);
+    const p = pontoDe(n);
+    const cls = ['pt', s];
+    if (s === 'R' && antigo(p)) cls.push('antigo');
+    if (S.sel.has(n)) cls.push('sel');
+    const rot = `${P(n)} ${ST_NOME[s]}${s !== 'D' && p.buyer ? ', ' + p.buyer : ''}`;
+    frag.append(el('button', { class: cls.join(' '), dataset: { n }, 'aria-label': rot, title: rot, text: P(n) }));
+  }
+  $('grade').replaceChildren(frag);
+  $('grade').classList.toggle('modo-sel', S.selecionando);
+  $('contagem').textContent = mostrados === total ? `${total} pontos` : `Mostrando ${mostrados} de ${total}`;
+}
+$('grade').addEventListener('click', (e) => {
+  const b = e.target.closest('.pt'); if (!b) return;
+  if (!S.pontosOk) { toast('Carregando os dados, aguarde um instante.'); return; }
+  const n = Number(b.dataset.n);
+  if (S.selecionando) alternarSel(n); else abrirFicha(n);
+});
+
+// ============ SELEÇÃO MÚLTIPLA ============
+$('btnSelecionar').addEventListener('click', () => { S.selecionando ? sairSelecao() : entrarSelecao(); });
+function entrarSelecao() {
+  S.selecionando = true; S.sel.clear();
+  $('btnSelecionar').textContent = 'Sair da seleção'; $('btnSelecionar').classList.replace('btn-claro', 'btn-amarelo');
+  renderSel(); renderGrade();
+}
+function sairSelecao() {
+  S.selecionando = false; S.sel.clear();
+  $('btnSelecionar').textContent = 'Selecionar vários números'; $('btnSelecionar').classList.replace('btn-amarelo', 'btn-claro');
+  renderSel(); renderGrade();
+}
+function alternarSel(n) {
+  const s = statusDe(n);
+  if (s === 'V') { toast(`O ${P(n)} já está vendido. Abra a ficha dele fora do modo de seleção.`); return; }
+  S.sel.has(n) ? S.sel.delete(n) : S.sel.add(n);
+  renderSel(); renderGrade();
+}
+function renderSel() {
+  const on = S.selecionando;
+  $('barraSel').classList.toggle('oculto', !on);
+  if (!on) return;
+  const nums = [...S.sel].sort((a, b) => a - b);
+  $('selInfo').textContent = nums.length ? `${nums.length} selecionado${nums.length > 1 ? 's' : ''}: ${listaNums(nums)} · ${brl(nums.length * RIFA.preco)}` : 'Toque nos números para selecionar';
+  const temR = nums.some((n) => statusDe(n) === 'R');
+  $('selReservar').disabled = !nums.length || temR;
+  $('selVender').disabled = !nums.length;
+}
+$('selLimpar').addEventListener('click', sairSelecao);
+$('selReservar').addEventListener('click', () => abrirLote([...S.sel], 'R'));
+$('selVender').addEventListener('click', () => abrirLote([...S.sel], 'V'));
+
+// ============ FICHA (um ponto ou lote) ============
+function abrirFolha(conteudo) {
+  $('folha').replaceChildren(...conteudo);
+  $('folha').classList.remove('oculto'); $('fundo').classList.remove('oculto');
+  document.body.style.overflow = 'hidden';
+  $('folha').scrollTop = 0;
+}
+function fecharFolha() {
+  $('folha').classList.add('oculto'); $('fundo').classList.add('oculto');
+  document.body.style.overflow = '';
+  S.ficha = null;
+}
+$('fundo').addEventListener('click', () => { if (!S.salvando) fecharFolha(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && S.ficha && !S.salvando) fecharFolha(); });
+
+function opcoesVendedora(selecionada) {
+  const sel = el('select', { id: 'fVend' });
+  const lista = [...S.admins.entries()].sort((a, b) => (a[1].name || '').localeCompare(b[1].name || ''));
+  for (const [uid, a] of lista) { const o = el('option', { value: uid, text: a.name || a.email }); if (uid === selecionada) o.selected = true; sel.append(o); }
+  return sel;
+}
+
+function abrirFicha(n) {
+  const p = pontoDe(n);
+  const s = statusDe(n);
+  S.ficha = { tipo: 'um', nums: [n], vs: new Map([[n, p.v || 0]]), original: s, alvo: s, pag: p.payMethod || 'pix' };
+  montarFicha();
+}
+function abrirLote(nums, alvo) {
+  nums = nums.filter((n) => statusDe(n) !== 'V' || alvo === 'V').sort((a, b) => a - b);
+  if (!nums.length) return;
+  const vs = new Map(nums.map((n) => [n, pontoDe(n).v || 0]));
+  // Pré-preenche com o comprador de algum reservado, se houver
+  const ref = nums.map(pontoDe).find((p) => p.status === 'R' && p.buyer) || {};
+  S.ficha = { tipo: 'lote', nums, vs, alvo, pag: 'pix', pre: ref };
+  montarFicha();
+}
+
+function montarFicha() {
+  const f = S.ficha;
+  const um = f.tipo === 'um';
+  const n = f.nums[0];
+  const p = um ? pontoDe(n) : (f.pre || {});
+  const ro = fechado();
+  const topo = el('div', { class: 'folha-topo' },
+    el('div', {}, el('h2', { text: um ? `Ponto ${P(n)}` : (f.alvo === 'R' ? 'Reservar números' : 'Vender números') }),
+      um ? el('span', { class: 'badge ' + f.original, id: 'fBadge', text: ST_NOME[f.original] }) : null),
+    el('button', { class: 'fechar', 'aria-label': 'Fechar', text: '✕', onclick: () => !S.salvando && fecharFolha() }));
+  const partes = [topo, el('div', { id: 'fConflito' })];
+
+  if (ro) partes.push(el('div', { class: 'avisoFechado', text: 'Vendas encerradas: este ponto não pode mais ser alterado.' }));
+
+  if (um) {
+    const seg = el('div', { class: 'segmento', role: 'radiogroup', 'aria-label': 'Status' });
+    for (const s of ['D', 'R', 'V']) {
+      seg.append(el('button', { class: s + (f.alvo === s ? ' ativo' : ''), role: 'radio', 'aria-checked': String(f.alvo === s), disabled: ro, text: ST_NOME[s], onclick: () => { f.alvo = s; atualizarVisFicha(); } }));
+    }
+    partes.push(seg);
+  } else {
+    partes.push(el('div', { class: 'numeros-lote' }, ...f.nums.map((x) => el('span', { text: P(x) }))));
+    partes.push(el('div', { class: 'total-lote', text: `${f.nums.length} número${f.nums.length > 1 ? 's' : ''} · ${brl(f.nums.length * RIFA.preco)}` }));
+  }
+
+  const dados = el('div', { id: 'fDados' },
+    el('div', { class: 'campo' }, el('label', { for: 'fNome' }, 'Nome do comprador ', el('em', { text: '*' })),
+      el('input', { type: 'text', id: 'fNome', autocomplete: 'off', autocapitalize: 'words', disabled: ro, value: p.buyer || '' }), el('div', { class: 'erro-campo', id: 'fNomeErro' })),
+    el('div', { class: 'campo' }, el('label', { for: 'fTel', text: 'Telefone / WhatsApp' }),
+      el('input', { type: 'tel', id: 'fTel', inputmode: 'tel', autocomplete: 'off', placeholder: '(85) 9 0000-0000', disabled: ro, value: p.phone || '' })),
+    el('div', { class: 'campo' }, el('label', { for: 'fVend', text: 'Quem vendeu' }), opcoesVendedora(p.seller || S.user.uid)),
+    el('div', { id: 'fPagamento' },
+      el('div', { class: 'campo' }, el('label', { text: 'Forma de pagamento' }),
+        el('div', { class: 'opcoes2', id: 'fPag' },
+          el('button', { dataset: { v: 'pix' }, disabled: ro, text: 'PIX' }), el('button', { dataset: { v: 'dinheiro' }, disabled: ro, text: 'Dinheiro' }))),
+      el('div', { class: 'campo' }, el('label', { for: 'fData', text: 'Data do pagamento' }),
+        el('input', { type: 'date', id: 'fData', disabled: ro, value: p.payDate || hojeISO() }))),
+    el('div', { class: 'campo' }, el('label', { for: 'fObs', text: 'Observações' }),
+      el('textarea', { id: 'fObs', disabled: ro }, p.obs || '')),
+  );
+  if (ro) dados.querySelector('#fVend').disabled = true;
+  partes.push(dados);
+  partes.push(el('div', { class: 'meta', id: 'fMeta' }));
+  const acoes = el('div', { class: 'acoes' },
+    ro ? null : el('button', { class: 'btn btn-verde btn-bloco', id: 'fSalvar', onclick: salvarFicha }, 'Salvar'),
+    el('button', { class: 'btn btn-whats btn-bloco', id: 'fWhats', onclick: abrirWhats }, 'Enviar mensagem no WhatsApp'),
+    el('button', { class: 'btn btn-claro btn-bloco', onclick: () => !S.salvando && fecharFolha() }, ro ? 'Fechar' : 'Cancelar'));
+  partes.push(acoes);
+  abrirFolha(partes);
+  $('fPag').addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; f.pag = b.dataset.v; atualizarVisFicha(); });
+  $('fTel').addEventListener('input', atualizarVisFicha);
+  atualizarVisFicha(); atualizarMetaFicha();
+  if (!ro && !um) setTimeout(() => $('fNome').focus(), 100);
+}
+
+function atualizarVisFicha() {
+  const f = S.ficha; if (!f) return;
+  const um = f.tipo === 'um';
+  if (um) $('folha').querySelectorAll('.segmento button').forEach((b, i) => {
+    const s = ['D', 'R', 'V'][i]; b.classList.toggle('ativo', f.alvo === s); b.setAttribute('aria-checked', String(f.alvo === s));
+  });
+  $('fDados').classList.toggle('oculto', f.alvo === 'D');
+  $('fPagamento').classList.toggle('oculto', f.alvo !== 'V');
+  $('fPag').querySelectorAll('button').forEach((b) => b.classList.toggle('ativo', b.dataset.v === f.pag));
+  const sv = $('fSalvar');
+  if (sv) {
+    let txt = 'Salvar';
+    if (um && f.original === 'R' && f.alvo === 'D') txt = 'Liberar reserva';
+    else if (um && f.original === 'V' && f.alvo !== 'V') txt = 'Desfazer venda';
+    else if (f.alvo === 'R' && (!um || f.original === 'D')) txt = 'Reservar';
+    else if (f.alvo === 'V' && (!um || f.original !== 'V')) txt = 'Confirmar venda';
+    sv.textContent = txt;
+    sv.className = 'btn btn-bloco ' + (txt === 'Desfazer venda' ? 'btn-perigo' : f.alvo === 'R' ? 'btn-amarelo' : f.alvo === 'V' ? 'btn-escuro' : 'btn-verde');
+  }
+  const tel = $('fTel')?.value || '';
+  $('fWhats').classList.toggle('oculto', f.alvo === 'D' || tel.replace(/\D/g, '').length < 10);
+}
+
+function atualizarMetaFicha() {
+  const f = S.ficha; if (!f || !$('fMeta')) return;
+  const meta = $('fMeta');
+  if (f.tipo !== 'um') { meta.classList.add('oculto'); return; }
+  const p = pontoDe(f.nums[0]);
+  const linhas = [];
+  if (p.status === 'R' && p.reservedAt) {
+    const dias = Math.floor((Date.now() - p.reservedAt) / DIA);
+    linhas.push(`Reservado em ${fmtDataHora(p.reservedAt)} (${dias === 0 ? 'hoje' : dias === 1 ? 'há 1 dia' : `há ${dias} dias`}).`);
+  }
+  if (p.status === 'V' && p.soldAt) linhas.push(`Venda registrada em ${fmtDataHora(p.soldAt)}.`);
+  if (p.updatedAt) linhas.push(`Última alteração: ${nomeAdmin(p.updatedBy)}, ${fmtDataHora(p.updatedAt)}.`);
+  meta.textContent = linhas.join(' ') || 'Nenhuma alteração registrada ainda.';
+  meta.classList.toggle('velho', antigo(p));
+}
+
+// Outra pessoa alterou um ponto que está aberto aqui?
+function verificarConflitoAoVivo() {
+  const f = S.ficha; if (!f || S.salvando) return;
+  const mudados = f.nums.filter((n) => (pontoDe(n).v || 0) !== f.vs.get(n));
+  if (!mudados.length) { $('fConflito')?.replaceChildren(); return; }
+  mostrarConflito(mudados);
+}
+function mostrarConflito(nums) {
+  const box = $('fConflito'); if (!box) return;
+  const desc = nums.map((n) => { const p = pontoDe(n); return `${P(n)} (agora ${ST_NOME[p.status || 'D'].toLowerCase()}${p.buyer && p.status !== 'D' ? ', ' + p.buyer : ''}, por ${nomeAdmin(p.updatedBy)} às ${fmtDataHora(p.updatedAt).split(' ')[1] || ''})`; }).join('; ');
+  box.replaceChildren(el('div', { class: 'conflito' },
+    el('div', { text: `Atenção: ${nums.length > 1 ? 'estes pontos foram alterados' : 'este ponto foi alterado'} por outra pessoa enquanto você editava: ${desc}. Nada do que você digitou foi salvo.` }),
+    el('button', { class: 'btn btn-claro btn-bloco', text: 'Recarregar com os dados atuais', onclick: () => {
+      const f = S.ficha; if (!f) return;
+      if (f.tipo === 'um') abrirFicha(f.nums[0]);
+      else { const livres = f.nums.filter((n) => statusDe(n) !== 'V'); if (!livres.length) fecharFolha(); else abrirLote(livres, f.alvo); }
+    } })));
+  $('folha').scrollTop = 0;
+}
+
+async function confirmar(titulo, texto, botao = 'Confirmar', perigo = true) {
+  return new Promise((res) => {
+    const caixa = el('div', { class: 'fundo', style: 'z-index:150;display:flex;align-items:center;justify-content:center;padding:16px' },
+      el('div', { class: 'cartao', style: 'max-width:440px;width:100%' },
+        el('h3', { style: 'margin:0 0 8px;font-size:20px', text: titulo }),
+        el('p', { style: 'margin:0 0 16px', text: texto }),
+        el('div', { class: 'acoes' },
+          el('button', { class: 'btn btn-bloco ' + (perigo ? 'btn-escuro' : 'btn-verde'), id: 'cfSim', text: botao }),
+          el('button', { class: 'btn btn-claro btn-bloco', id: 'cfNao', text: 'Voltar' }))));
+    document.body.append(caixa);
+    caixa.querySelector('#cfSim').onclick = () => { caixa.remove(); res(true); };
+    caixa.querySelector('#cfNao').onclick = () => { caixa.remove(); res(false); };
+  });
+}
+
+async function salvarFicha() {
+  const f = S.ficha; if (!f || S.salvando) return;
+  const um = f.tipo === 'um';
+  const alvo = f.alvo;
+  const dados = {
+    buyer: ($('fNome').value || '').trim().replace(/\s+/g, ' '),
+    phone: ($('fTel').value || '').trim(),
+    seller: $('fVend').value || S.user.uid,
+    payMethod: f.pag, payDate: $('fData').value || hojeISO(),
+    obs: ($('fObs').value || '').trim(),
+  };
+  if (alvo !== 'D' && !dados.buyer) { $('fNomeErro').textContent = 'Informe o nome do comprador.'; $('fNome').focus(); return; }
+  $('fNomeErro').textContent = '';
+  const desfazVenda = f.nums.filter((n) => statusDe(n) === 'V' && alvo !== 'V');
+  if (desfazVenda.length) {
+    const ok = await confirmar('Tem certeza?', `Isso desfaz uma venda (${listaNums(desfazVenda)}). O valor sai do total arrecadado.`, 'Sim, desfazer a venda');
+    if (!ok) return;
+  }
+  if (um && alvo === 'D' && f.original === 'R') {
+    const ok = await confirmar('Liberar reserva?', `O ponto ${P(f.nums[0])} volta a ficar disponível e os dados do comprador são apagados da ficha.`, 'Liberar', false);
+    if (!ok) return;
+  }
+  // Nada mudou?
+  if (um) {
+    const p = pontoDe(f.nums[0]);
+    const igual = alvo === (p.status || 'D') && (alvo === 'D' || (
+      dados.buyer === (p.buyer || '') && dados.phone === (p.phone || '') && dados.seller === (p.seller || '') && dados.obs === (p.obs || '') &&
+      (alvo !== 'V' || (dados.payMethod === p.payMethod && dados.payDate === p.payDate))));
+    if (igual) { fecharFolha(); return; }
+  }
+  S.salvando = true;
+  const btn = $('fSalvar'); const txt = btn.textContent; btn.disabled = true; btn.textContent = 'Salvando…';
+  try {
+    await aplicar(f.nums, alvo, dados, f.vs);
+    toast(alvo === 'V' ? 'Venda registrada!' : alvo === 'R' ? 'Reserva registrada!' : 'Ponto liberado.');
+    S.salvando = false;
+    if (um) fecharFolha();
+    else { sairSelecao(); fecharFolha(); }
+  } catch (e) {
+    S.salvando = false;
+    btn.disabled = false; btn.textContent = txt;
+    if (e.code === 'conflito') { mostrarConflito(e.extra); }
+    else toast(msgErro(e), 'erro');
+  }
+}
+
+async function aplicar(nums, alvo, dados, vs) {
+  const uid = S.user.uid; const byName = S.admin.name || S.user.displayName || '';
+  await runTransaction(db, async (tx) => {
+    const sRef = doc(db, 'public', 'state');
+    const sSnap = await tx.get(sRef);
+    if (!sSnap.exists()) throw new Erro('estado', 'Rifa não iniciada.');
+    const st = sSnap.data();
+    if (st.salesClosed) throw new Erro('fechado', 'As vendas já foram encerradas. Nenhum ponto pode mudar.');
+    const refs = nums.map((n) => doc(db, 'points', k(n)));
+    const atuais = [];
+    for (const r of refs) { const sn = await tx.get(r); atuais.push(sn.exists() ? sn.data() : { status: 'D', v: 0 }); }
+    const conflitos = nums.filter((n, i) => (atuais[i].v || 0) !== vs.get(n));
+    if (conflitos.length) throw new Erro('conflito', 'Alterado por outra pessoa', conflitos);
+    for (const n of nums) if (n > st.total) throw new Erro('fora', `O número ${P(n)} não existe mais.`);
+    const grid = st.grid.split('');
+    const agora = Date.now();
+    nums.forEach((n, i) => {
+      const cur = atuais[i]; const de = cur.status || 'D';
+      const novo = alvo === 'D'
+        ? { status: 'D', v: (cur.v || 0) + 1, updatedAt: agora, updatedBy: uid }
+        : {
+          status: alvo, buyer: dados.buyer, phone: dados.phone, seller: dados.seller, obs: dados.obs,
+          payMethod: alvo === 'V' ? dados.payMethod : '', payDate: alvo === 'V' ? dados.payDate : '',
+          reservedAt: alvo === 'R' ? (de === 'R' && cur.reservedAt ? cur.reservedAt : agora) : (cur.reservedAt || null),
+          soldAt: alvo === 'V' ? (de === 'V' && cur.soldAt ? cur.soldAt : agora) : null,
+          v: (cur.v || 0) + 1, updatedAt: agora, updatedBy: uid,
+        };
+      tx.set(refs[i], novo);
+      grid[n - 1] = alvo;
+      tx.set(doc(collection(db, 'log')), {
+        at: agora, by: uid, byName, type: de === alvo ? 'edit' : 'status', num: n, from: de, to: alvo,
+        buyer: alvo === 'D' ? (cur.buyer || '') : dados.buyer,
+      });
+    });
+    tx.update(sRef, { grid: grid.join(''), updatedAt: agora });
+  });
+}
+
+// ============ WHATSAPP ============
+function telefoneWhats(t) {
+  let d = (t || '').replace(/\D/g, '');
+  d = d.replace(/^0+/, '');
+  if (d.length === 10 || d.length === 11) d = '55' + d;
+  return d.length >= 12 ? d : null;
+}
+function mensagem(nome, nums, status) {
+  const lista = listaNums(nums);
+  const plural = nums.length > 1;
+  const valor = brl(nums.length * RIFA.preco);
+  const data = S.pub?.drawDate ? fmtData(S.pub.drawDate) : '';
+  const eu = primeiroNome(S.admin?.name || S.user?.displayName);
+  const oi = `Olá, ${primeiroNome(nome)}! ${eu ? `Aqui é ${eu}, da` : 'Aqui é da'} Ação entre Amigos do Núcleo Cajueiro Pequenino.`;
+  if (status === 'V') {
+    return `${oi}\n\nConfirmamos o pagamento ${plural ? 'dos números' : 'do número'} ${lista} (${valor}). ${plural ? 'Eles já estão' : 'Ele já está'} concorrendo ao drone e ao kit de pedras ornamentais.${data ? `\n\nO sorteio será em ${data}.` : ''} Boa sorte!`;
+  }
+  return `${oi}\n\n${plural ? 'Os números' : 'O número'} ${lista} ${plural ? 'estão reservados' : 'está reservado'} para você. Valor total: ${valor}.\n\nPara confirmar, faça o PIX para a chave ${RIFA.pix} (CNPJ, ${RIFA.pixTitular}) e me envie o comprovante por aqui.${data ? `\n\nO sorteio será em ${data}.` : ''} Agradecemos!`;
+}
+function abrirWhats() {
+  const f = S.ficha; if (!f) return;
+  const nome = ($('fNome').value || '').trim();
+  const tel = telefoneWhats($('fTel').value);
+  if (!tel) { toast('Telefone inválido. Use DDD + número.', 'erro'); return; }
+  let nums = f.nums, status = f.alvo;
+  if (f.tipo === 'um') {
+    // inclui os outros números do mesmo comprador com o mesmo status
+    const alvoNome = normaliza(nome);
+    nums = [];
+    for (const [n, p] of S.points) if (p.status === status && normaliza(p.buyer) === alvoNome && statusDe(n) === status) nums.push(n);
+    if (!nums.includes(f.nums[0])) nums.push(f.nums[0]);
+    nums.sort((a, b) => a - b);
+  }
+  window.open(`https://wa.me/${tel}?text=${encodeURIComponent(mensagem(nome, nums, status))}`, '_blank', 'noopener');
+}
+
+// ============ COMPRADORES ============
+$('buscaComp').addEventListener('input', renderCompradores);
+function grupos() {
+  const g = new Map();
+  for (const [n, p] of S.points) {
+    if (p.status === 'D' || statusDe(n) !== p.status) continue;
+    const chave = normaliza(p.buyer);
+    if (!g.has(chave)) g.set(chave, { nome: p.buyer, tel: '', nums: [] });
+    const it = g.get(chave);
+    if (!it.tel && p.phone) it.tel = p.phone;
+    it.nums.push(n);
+  }
+  return [...g.values()].map((x) => ({ ...x, nums: x.nums.sort((a, b) => a - b) })).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+}
+function renderCompradores() {
+  if (!S.pub) return;
+  const b = normaliza($('buscaComp').value);
+  const lista = grupos().filter((x) => !b || normaliza(x.nome).includes(b) || (x.tel || '').replace(/\D/g, '').includes(b.replace(/\D/g, '') || '§'));
+  if (!lista.length) { $('listaComp').replaceChildren(el('p', { class: 'ajuda', text: 'Nenhum comprador ainda.' })); return; }
+  $('listaComp').replaceChildren(...lista.map((c) => {
+    const R = c.nums.filter((n) => statusDe(n) === 'R');
+    const V = c.nums.filter((n) => statusDe(n) === 'V');
+    const tel = telefoneWhats(c.tel);
+    return el('div', { class: 'comp' },
+      el('h3', { text: c.nome }),
+      el('div', { class: 'tel', text: c.tel || 'Sem telefone' }),
+      el('div', { class: 'nums' }, ...c.nums.map((n) => el('button', {
+        class: statusDe(n) + (antigo(pontoDe(n)) ? ' antigo' : ''), text: P(n), 'aria-label': `${P(n)} ${ST_NOME[statusDe(n)]}`, onclick: () => abrirFicha(n),
+      }))),
+      el('div', { class: 'valores', text: `${V.length} pago${V.length !== 1 ? 's' : ''} (${brl(V.length * RIFA.preco)})` + (R.length ? ` · ${R.length} reservado${R.length > 1 ? 's' : ''}, falta pagar ${brl(R.length * RIFA.preco)}` : '') }),
+      el('div', { class: 'acoes' },
+        R.length && !fechado() ? el('button', { class: 'btn btn-escuro btn-peq', text: `Confirmar pagamento (${R.length})`, onclick: () => abrirLote(R, 'V') }) : null,
+        tel ? el('button', { class: 'btn btn-whats btn-peq', text: R.length ? 'Cobrar no WhatsApp' : 'WhatsApp', onclick: () => {
+          const nums = R.length ? R : V; const st = R.length ? 'R' : 'V';
+          window.open(`https://wa.me/${tel}?text=${encodeURIComponent(mensagem(c.nome, nums, st))}`, '_blank', 'noopener');
+        } }) : null));
+  }));
+}
+
+// ============ HISTÓRICO ============
+function textoLog(l) {
+  const n = l.num ? P(l.num) : '';
+  if (l.type === 'status') return `${n}: ${ST_NOME[l.from]} → ${ST_NOME[l.to]}${l.buyer ? ` (${l.buyer})` : ''}`;
+  if (l.type === 'edit') return `${n}: dados editados (${ST_NOME[l.to]}${l.buyer ? ', ' + l.buyer : ''})`;
+  return l.detail || l.type;
+}
+function renderLog() {
+  if (!S.pub) return;
+  if (!S.log.length) { $('listaLog').replaceChildren(el('p', { class: 'ajuda', text: 'Nenhuma alteração ainda.' })); $('maisLog').classList.add('oculto'); return; }
+  $('listaLog').replaceChildren(...S.log.map((l) => el('div', { class: 'log ' + (l.type === 'status' || l.type === 'edit' ? 'st-' + l.to : 'especial') },
+    el('div', { class: 'q', text: `${fmtDataHora(l.at)} · ${l.byName || nomeAdmin(l.by)}` }),
+    el('div', { text: textoLog(l) }))));
+  $('maisLog').classList.toggle('oculto', S.log.length < S.logLimite);
+}
+
+// ============ SORTEIO ============
+function concorrentes(grid) { const a = []; for (let i = 0; i < grid.length; i++) if (grid[i] === 'V') a.push(i + 1); return a; }
+
+function renderSorteio() {
+  if (!S.pub) return;
+  const box = $('sorteioConteudo');
+  const c = contar(S.pub.grid);
+  const cands = concorrentes(S.pub.grid);
+  const res = S.pub.results || {};
+  const partes = [];
+  if (!fechado()) {
+    partes.push(el('div', { class: 'cartao passo-sorteio' },
+      el('h3', { style: 'margin-top:0', text: '1. Encerrar vendas' }),
+      el('p', { text: `Hoje há ${c.V} número${c.V !== 1 ? 's' : ''} vendido${c.V !== 1 ? 's' : ''} (concorrem) e ${c.R} reservado${c.R !== 1 ? 's' : ''} (não concorrem).` }),
+      c.R ? el('p', { class: 'ajuda', style: 'color:var(--perigo);font-weight:700', text: `Antes de encerrar, confirme o pagamento ou libere os ${c.R} reservados. Reservados ficam fora do sorteio.` }) : null,
+      el('p', { class: 'ajuda', text: 'Depois de encerrar, nenhum ponto pode ser alterado e a lista de concorrentes fica fechada. Não dá para desfazer.' }),
+      el('button', { class: 'btn btn-escuro btn-bloco', disabled: c.V < 2, text: 'Encerrar vendas', onclick: encerrarVendas }),
+      c.V < 2 ? el('p', { class: 'ajuda', text: 'É preciso ter pelo menos 2 números vendidos.' }) : null));
+  } else {
+    partes.push(el('div', { class: 'cartao passo-sorteio' },
+      el('h3', { style: 'margin-top:0', text: `Vendas encerradas em ${fmtDataHora(S.pub.closedAt)}` }),
+      el('p', { text: `${cands.length} números concorrentes:` }),
+      el('div', { class: 'candidatos' }, ...cands.map((n) => el('span', { class: res.first && res.first.number === n ? 'fora' : '', text: P(n) })))));
+    const bloco = (chave, rotulo, premio) => {
+      const r = res[chave]; const d = S.draws[chave];
+      if (r) return el('div', { class: 'resultado' }, el('div', { style: 'font-weight:800', text: `${rotulo}: ${premio}` }), el('b', { text: P(r.number) }),
+        el('div', { style: 'font-size:13px', text: `Sorteado em ${fmtDataHora(r.at)}${d ? ' por ' + (d.byName || nomeAdmin(d.by)) : ''}, entre ${d?.count ?? '?'} números.` }),
+        el('button', { class: 'btn btn-claro btn-peq', style: 'margin-top:8px', text: 'Mostrar em tela cheia', onclick: () => animar({ nums: [r.number], vencedor: r.number, rotulo, premio, teste: false, rapido: true }) }));
+      return null;
+    };
+    partes.push(bloco('first', '1º prêmio', RIFA.premio1) || el('button', { class: 'btn btn-verde btn-bloco btn-sortear', text: 'Sortear 1º prêmio (drone)', onclick: () => sortear('first') }));
+    if (res.first) partes.push(bloco('second', '2º prêmio', RIFA.premio2) || el('button', { class: 'btn btn-verde btn-bloco btn-sortear', text: 'Sortear 2º prêmio (kit de pedras)', onclick: () => sortear('second') }));
+    if (res.first && res.second) partes.push(el('p', { class: 'ajuda', text: 'Os dois prêmios foram sorteados. Os ganhadores já aparecem na página pública.' }));
+    if (!res.first || !res.second) partes.push(el('p', { class: 'ajuda', text: 'Cada prêmio só pode ser sorteado uma vez. O resultado fica gravado na hora e aparece na página pública.' }));
+  }
+  box.replaceChildren(...partes);
+  renderTeste();
+}
+
+async function encerrarVendas() {
+  const c = contar(S.pub.grid);
+  const ok = await confirmar('Encerrar as vendas?', `${c.V} números vendidos vão concorrer.${c.R ? ` ${c.R} reservados ficarão de fora.` : ''} Depois disso nenhum ponto poderá ser alterado. Não dá para desfazer.`, 'Sim, encerrar vendas');
+  if (!ok) return;
+  try {
+    await runTransaction(db, async (tx) => {
+      const ref = doc(db, 'public', 'state');
+      const s = (await tx.get(ref)).data();
+      if (s.salesClosed) return;
+      const agora = Date.now();
+      tx.update(ref, { salesClosed: true, closedAt: agora, updatedAt: agora });
+      tx.set(doc(collection(db, 'log')), { at: agora, by: S.user.uid, byName: S.admin.name, type: 'close', detail: `Vendas encerradas com ${concorrentes(s.grid).length} números concorrentes` });
+    });
+    toast('Vendas encerradas.');
+  } catch (e) { toast(msgErro(e), 'erro'); }
+}
+
+async function sortear(chave) {
+  const rotulo = chave === 'first' ? '1º prêmio' : '2º prêmio';
+  const premio = chave === 'first' ? RIFA.premio1 : RIFA.premio2;
+  const ok = await confirmar(`Sortear o ${rotulo}?`, `${premio}. O resultado é definitivo, fica gravado na hora e aparece na página pública.`, 'Sortear agora', false);
+  if (!ok) return;
+  let vencedor = null, cands = null;
+  try {
+    await runTransaction(db, async (tx) => {
+      const ref = doc(db, 'public', 'state');
+      const s = (await tx.get(ref)).data();
+      const res = s.results || { first: null, second: null };
+      if (!s.salesClosed) throw new Erro('aberto', 'Encerre as vendas antes de sortear.');
+      if (res[chave]) throw new Erro('ja', 'Este prêmio já foi sorteado.');
+      if (chave === 'second' && !res.first) throw new Erro('ordem', 'Sorteie primeiro o 1º prêmio.');
+      const lista = concorrentes(s.grid).filter((n) => !(chave === 'second' && n === res.first.number));
+      if (!lista.length) throw new Erro('vazio', 'Não há números concorrentes.');
+      // sorteia uma única vez; se a transação repetir, reaproveita o mesmo resultado
+      if (!cands || cands.join() !== lista.join()) { cands = lista; vencedor = lista[randomInt(lista.length)]; }
+      const agora = Date.now();
+      tx.update(ref, { results: { ...res, [chave]: { number: vencedor, at: agora } }, updatedAt: agora });
+      tx.set(doc(db, 'draws', chave), { number: vencedor, at: agora, by: S.user.uid, byName: S.admin.name, count: cands.length, candidates: cands });
+      tx.set(doc(collection(db, 'log')), { at: agora, by: S.user.uid, byName: S.admin.name, type: 'draw', detail: `Sorteio do ${rotulo}: número ${P(vencedor)} (entre ${cands.length})` });
+    });
+  } catch (e) { toast(msgErro(e), 'erro'); return; }
+  animar({ nums: cands, vencedor, rotulo, premio, teste: false });
+}
+
+// Modo teste: não grava nada
+const T = { first: null, second: null };
+function renderTeste() {
+  const box = $('testeConteudo'); if (!S.pub) return;
+  let cands = concorrentes(S.pub.grid);
+  let ficticio = false;
+  if (cands.length < 2) { ficticio = true; cands = Array.from({ length: S.pub.total }, (_, i) => i + 1); }
+  const partes = [el('p', { class: 'ajuda', text: ficticio ? `Ainda há menos de 2 vendidos, então o teste usa todos os ${cands.length} números.` : `O teste usa os ${cands.length} números vendidos agora.` })];
+  const btn = (chave, txt) => el('button', { class: 'btn btn-amarelo btn-bloco', style: 'margin-top:8px', text: txt, onclick: () => {
+    const lista = cands.filter((n) => !(chave === 'second' && T.first === n));
+    const v = lista[randomInt(lista.length)]; T[chave] = v;
+    animar({ nums: lista, vencedor: v, rotulo: chave === 'first' ? '1º prêmio' : '2º prêmio', premio: chave === 'first' ? RIFA.premio1 : RIFA.premio2, teste: true });
+    renderTeste();
+  } });
+  partes.push(btn('first', 'Testar sorteio do 1º prêmio'));
+  if (T.first) partes.push(btn('second', 'Testar sorteio do 2º prêmio'));
+  if (T.first || T.second) {
+    partes.push(el('p', { style: 'font-weight:700', text: `Teste: 1º ${T.first ? P(T.first) : '-'} · 2º ${T.second ? P(T.second) : '-'} (não gravado)` }));
+    partes.push(el('button', { class: 'btn btn-claro btn-peq', text: 'Limpar teste', onclick: () => { T.first = T.second = null; renderTeste(); } }));
+  }
+  box.replaceChildren(...partes);
+}
+
+function animar({ nums, vencedor, rotulo, premio, teste, rapido }) {
+  const tela = $('sorteioTela');
+  const numEl = el('div', { class: 'num girando', text: P(nums[0]) });
+  const rod = el('div', { class: 'rodape-s', text: rapido ? '' : `Sorteando entre ${nums.length} números…` });
+  const fechar = el('button', { class: 'btn btn-amarelo oculto', style: 'min-width:200px', text: 'Fechar', onclick: () => { tela.classList.add('oculto'); tela.replaceChildren(); } });
+  tela.className = 'sorteio-tela' + (teste ? ' teste' : '');
+  tela.replaceChildren(...[
+    teste ? el('div', { class: 'faixa-teste', text: 'MODO TESTE · NÃO VALE' }) : null,
+    el('div', { class: 'rot', text: `Sorteio do ${rotulo}` }), el('div', { class: 'sub', text: premio }),
+    numEl, rod, fechar].filter(Boolean));
+  const fim = () => {
+    numEl.textContent = P(vencedor); numEl.className = 'num final';
+    rod.textContent = teste ? 'Resultado de teste. Nada foi gravado.' : `Número sorteado! Registrado em ${fmtDataHora(Date.now())}.`;
+    fechar.classList.remove('oculto');
+  };
+  if (rapido || nums.length < 2) { fim(); return; }
+  const duracao = 4500; const ini = performance.now();
+  let ultimo = 0;
+  const passo = (t) => {
+    const prog = (t - ini) / duracao;
+    if (prog >= 1) { fim(); return; }
+    const intervalo = 45 + 380 * prog * prog; // desacelera
+    if (t - ultimo >= intervalo) { ultimo = t; numEl.textContent = P(nums[randomInt(nums.length)]); }
+    requestAnimationFrame(passo);
+  };
+  requestAnimationFrame(passo);
+}
+
+// ============ AJUSTES ============
+function renderAjustes() {
+  if (!S.pub) return;
+  const grid = S.pub.grid;
+  let maiorOcupado = 0;
+  for (let i = grid.length - 1; i >= 0; i--) if (grid[i] !== 'D') { maiorOcupado = i + 1; break; }
+  $('ajudaTotal').textContent = `Hoje: ${S.pub.total} pontos. ${maiorOcupado ? `O mínimo possível é ${maiorOcupado}, porque o ponto ${P(maiorOcupado)} está ${ST_NOME[grid[maiorOcupado - 1]].toLowerCase()}.` : 'Nenhum ponto ocupado ainda.'} Aumentar não apaga nada.`;
+  if (document.activeElement !== $('inTotal')) $('inTotal').value = S.pub.total;
+  if (document.activeElement !== $('inData')) $('inData').value = S.pub.drawDate || '';
+  if (document.activeElement !== $('inPrazo')) $('inPrazo').value = S.pub.staleDays || RIFA.prazoReservaInicial;
+  ['inTotal', 'salvarTotal'].forEach((id) => { $(id).disabled = fechado(); });
+
+  const souDono = S.ownerUid === S.user?.uid;
+  const adms = [...S.admins.entries()].sort((a, b) => (a[1].role === 'owner' ? -1 : 0) - (b[1].role === 'owner' ? -1 : 0));
+  $('listaAdmins').replaceChildren(...adms.map(([uid, a]) => el('div', { class: 'adm' },
+    el('div', {}, el('b', { text: (a.name || 'Sem nome') + (uid === S.user.uid ? ' (você)' : '') }), el('small', { text: (a.email || '') + (a.role === 'owner' ? ' · responsável' : '') })),
+    souDono && uid !== S.user.uid ? el('button', { class: 'btn btn-perigo btn-peq', text: 'Remover', onclick: () => removerAdmin(uid, a) }) : null)));
+  $('tituloPedidos').classList.toggle('oculto', !S.pedidos.length);
+  $('listaPedidos').replaceChildren(...S.pedidos.map((r) => el('div', { class: 'adm' },
+    el('div', {}, el('b', { text: r.name || 'Sem nome' }), el('small', { text: `${r.email || ''} · pediu em ${fmtDataHora(r.at)}` })),
+    el('div', { style: 'display:flex;gap:6px' },
+      el('button', { class: 'btn btn-verde btn-peq', text: 'Aprovar', onclick: () => aprovar(r) }),
+      el('button', { class: 'btn btn-perigo btn-peq', text: 'Recusar', onclick: () => recusar(r) })))));
+  const urlPub = new URL('../', location.href).href;
+  $('linkPub').textContent = urlPub;
+}
+
+async function logConfig(detail, type = 'config') {
+  await setDoc(doc(collection(db, 'log')), { at: Date.now(), by: S.user.uid, byName: S.admin.name, type, detail });
+}
+
+$('salvarTotal').addEventListener('click', async () => {
+  const novo = Math.floor(Number($('inTotal').value));
+  if (!novo || novo < 1 || novo > 5000) { toast('Informe um número entre 1 e 5000.', 'erro'); return; }
+  try {
+    let antes;
+    await runTransaction(db, async (tx) => {
+      const ref = doc(db, 'public', 'state');
+      const s = (await tx.get(ref)).data();
+      antes = s.total;
+      if (s.salesClosed) throw new Erro('fechado', 'Vendas encerradas.');
+      if (novo === s.total) return;
+      let grid = s.grid;
+      if (novo < s.total) {
+        const corte = grid.slice(novo);
+        const idx = corte.search(/[RV]/);
+        if (idx >= 0) throw new Erro('ocupado', `Não dá para reduzir para ${novo}: o ponto ${pad(novo + idx + 1, s.total)} está ${ST_NOME[corte[idx]].toLowerCase()}.`);
+        grid = grid.slice(0, novo);
+      } else grid = grid + 'D'.repeat(novo - s.total);
+      tx.update(ref, { total: novo, grid, updatedAt: Date.now() });
+      tx.set(doc(collection(db, 'log')), { at: Date.now(), by: S.user.uid, byName: S.admin.name, type: 'config', detail: `Quantidade de pontos: ${s.total} → ${novo}` });
+    });
+    if (antes !== novo) toast(`Agora são ${novo} pontos.`);
+  } catch (e) { toast(msgErro(e), 'erro'); $('inTotal').value = S.pub.total; }
+});
+$('salvarData').addEventListener('click', async () => {
+  const d = $('inData').value; if (!d) { toast('Escolha uma data.', 'erro'); return; }
+  try {
+    await runTransaction(db, async (tx) => {
+      const ref = doc(db, 'public', 'state'); await tx.get(ref);
+      tx.update(ref, { drawDate: d, updatedAt: Date.now() });
+      tx.set(doc(collection(db, 'log')), { at: Date.now(), by: S.user.uid, byName: S.admin.name, type: 'config', detail: `Data do sorteio: ${fmtData(d)}` });
+    });
+    toast('Data do sorteio salva.');
+  } catch (e) { toast(msgErro(e), 'erro'); }
+});
+$('salvarPrazo').addEventListener('click', async () => {
+  const v = Math.floor(Number($('inPrazo').value));
+  if (!v || v < 1 || v > 60) { toast('Informe de 1 a 60 dias.', 'erro'); return; }
+  try {
+    await runTransaction(db, async (tx) => {
+      const ref = doc(db, 'public', 'state'); await tx.get(ref);
+      tx.update(ref, { staleDays: v, updatedAt: Date.now() });
+      tx.set(doc(collection(db, 'log')), { at: Date.now(), by: S.user.uid, byName: S.admin.name, type: 'config', detail: `Prazo de reserva antiga: ${v} dias` });
+    });
+    toast('Prazo salvo.');
+  } catch (e) { toast(msgErro(e), 'erro'); }
+});
+
+async function aprovar(r) {
+  try {
+    const b = writeBatch(db);
+    b.set(doc(db, 'admins', r.uid), { name: r.name || r.email || 'Administradora', email: r.email || '', role: 'admin', at: Date.now() });
+    b.delete(doc(db, 'requests', r.uid));
+    b.set(doc(collection(db, 'log')), { at: Date.now(), by: S.user.uid, byName: S.admin.name, type: 'admin', detail: `Acesso aprovado: ${r.name || r.email}` });
+    await b.commit();
+    toast(`${r.name || 'Pessoa'} agora tem acesso.`);
+  } catch (e) { toast(msgErro(e), 'erro'); }
+}
+async function recusar(r) {
+  const ok = await confirmar('Recusar pedido?', `${r.name || r.email} não terá acesso ao painel.`, 'Recusar');
+  if (!ok) return;
+  try { await deleteDoc(doc(db, 'requests', r.uid)); } catch (e) { toast(msgErro(e), 'erro'); }
+}
+async function removerAdmin(uid, a) {
+  const ok = await confirmar('Remover acesso?', `${a.name || a.email} não poderá mais usar o painel. Os registros feitos por ela continuam no histórico.`, 'Remover acesso');
+  if (!ok) return;
+  try { await deleteDoc(doc(db, 'admins', uid)); await logConfig(`Acesso removido: ${a.name || a.email}`, 'admin'); } catch (e) { toast(msgErro(e), 'erro'); }
+}
+
+$('copiarLinkPub').addEventListener('click', async () => { const ok = await copiar($('linkPub').textContent); toast(ok ? 'Link copiado!' : 'Copie manualmente.', ok ? '' : 'erro'); });
+
+// ============ BACKUP CSV ============
+function csv(linhas) {
+  const esc = (v) => { const s = v == null ? '' : String(v); return /[;"\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+  return '﻿' + linhas.map((l) => l.map(esc).join(';')).join('\r\n');
+}
+function baixar(nome, conteudo) {
+  const blob = new Blob([conteudo], { type: 'text/csv;charset=utf-8' });
+  const a = el('a', { href: URL.createObjectURL(blob), download: nome });
+  document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+}
+const carimbo = () => { const d = new Date(); return `${hojeISO()}_${String(d.getHours()).padStart(2, '0')}h${String(d.getMinutes()).padStart(2, '0')}`; };
+$('csvPontos').addEventListener('click', () => {
+  const L = [['Número', 'Status', 'Comprador', 'Telefone', 'Quem vendeu', 'Forma de pagamento', 'Data do pagamento', 'Reservado em', 'Venda registrada em', 'Observações', 'Última alteração', 'Alterado por']];
+  for (let n = 1; n <= S.pub.total; n++) {
+    const s = statusDe(n); const p = pontoDe(n); const ocupado = s !== 'D';
+    L.push([P(n), ST_NOME[s], ocupado ? p.buyer : '', ocupado ? p.phone : '', ocupado && p.seller ? nomeAdmin(p.seller) : '',
+      s === 'V' ? (p.payMethod === 'dinheiro' ? 'Dinheiro' : 'PIX') : '', s === 'V' ? fmtData(p.payDate) : '',
+      s === 'R' ? fmtDataHora(p.reservedAt) : '', s === 'V' ? fmtDataHora(p.soldAt) : '', ocupado ? p.obs : '',
+      fmtDataHora(p.updatedAt), p.updatedBy ? nomeAdmin(p.updatedBy) : '']);
+  }
+  const c = contar(S.pub.grid);
+  L.push([]); L.push(['Resumo', `Total ${c.total}`, `Disponíveis ${c.D}`, `Reservados ${c.R}`, `Vendidos ${c.V}`, `Arrecadado ${brl(c.V * RIFA.preco)}`, `Pendente ${brl(c.R * RIFA.preco)}`]);
+  baixar(`rifa-pontos_${carimbo()}.csv`, csv(L));
+});
+$('csvLog').addEventListener('click', async () => {
+  try {
+    const qs = await getDocs(query(collection(db, 'log'), orderBy('at', 'desc')));
+    const L = [['Data e hora', 'Quem', 'Número', 'Status anterior', 'Status novo', 'Comprador', 'Descrição']];
+    qs.forEach((d) => { const l = d.data(); L.push([fmtDataHora(l.at), l.byName || nomeAdmin(l.by), l.num ? P(l.num) : '', l.from ? ST_NOME[l.from] : '', l.to ? ST_NOME[l.to] : '', l.buyer || '', textoLog(l)]); });
+    baixar(`rifa-historico_${carimbo()}.csv`, csv(L));
+  } catch (e) { toast(msgErro(e), 'erro'); }
+});
+
+// atualiza destaques de reserva antiga de hora em hora
+setInterval(() => { if (S.pub) { renderResumo(); renderGrade(); } }, 3600000);

@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Ação entre Amigos · Núcleo Cajueiro Pequenino</title>
+<meta name="description" content="Ação entre Amigos do Núcleo Cajueiro Pequenino. Cada ponto por R$ 15,00. 1º prêmio: drone KY102. 2º prêmio: kit de pedras ornamentais.">
+<meta property="og:title" content="Ação entre Amigos · Núcleo Cajueiro Pequenino">
+<meta property="og:description" content="Cada ponto por R$ 15,00. Veja os números disponíveis e os prêmios.">
+<meta property="og:image" content="img/drone.webp">
+<meta name="theme-color" content="#01743d">
+<link rel="icon" href="img/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="estilo.css">
+<style>
+  .topo { background: var(--verde); color: #fff; text-align: center; padding: 34px 16px 30px; }
+  .topo h1 { font-size: clamp(40px, 11vw, 76px); margin: 0; }
+  .topo .espaco { font-size: clamp(11px, 3vw, 16px); margin-top: 8px; opacity: .95; }
+  .topo .preco { font-weight: 800; font-size: clamp(20px, 5.6vw, 34px); margin-top: 18px; text-transform: uppercase; line-height: 1.15; }
+  .topo .preco em { font-style: normal; color: var(--amarelo); white-space: nowrap; }
+  .topo .data { display: inline-block; margin-top: 16px; background: rgba(255,255,255,.12); border: 1px solid rgba(255,255,255,.35); padding: 8px 16px; border-radius: 99px; font-weight: 700; }
+  section { padding: 26px 0; }
+  h2.sec { font-family: 'Anton', sans-serif; font-weight: 400; text-transform: uppercase; color: var(--verde); font-size: 30px; margin: 0 0 14px; letter-spacing: .5px; }
+  .ganhadores { background: var(--amarelo); color: var(--verde-esc); text-align: center; padding: 22px 16px; }
+  .ganhadores h2 { font-family: 'Anton', sans-serif; font-weight: 400; font-size: 32px; margin: 0 0 12px; text-transform: uppercase; }
+  .gan-lista { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); max-width: 720px; margin: 0 auto; }
+  .gan { background: #fff; border-radius: 16px; padding: 14px; border: 3px solid var(--verde); }
+  .gan small { display: block; font-weight: 800; text-transform: uppercase; letter-spacing: .06em; }
+  .gan b { display: block; font-family: 'Anton', sans-serif; font-weight: 400; font-size: 64px; line-height: 1.05; color: var(--verde); }
+  .gan span { font-weight: 700; }
+  .gan.aguardando b { font-size: 26px; color: var(--cinza); padding: 16px 0; }
+  .premios { display: grid; gap: 16px; }
+  @media (min-width: 760px) { .premios { grid-template-columns: 1fr 1fr; } }
+  .premio { background: #fff; border-radius: 20px; box-shadow: var(--sombra); overflow: hidden; display: flex; flex-direction: column; }
+  .premio .foto { position: relative; background: #fff; }
+  .premio .foto img { width: 100%; aspect-ratio: 4 / 3; object-fit: contain; background: #fff; }
+  .premio .foto.pedras img { aspect-ratio: auto; object-fit: contain; }
+  .selo { position: absolute; top: 12px; left: 12px; background: var(--amarelo); color: var(--verde-esc); font-weight: 800; padding: 7px 14px; border-radius: 99px; font-size: 15px; }
+  .premio .txt { padding: 16px 18px 20px; border-top: 4px solid var(--verde); }
+  .premio h3 { margin: 0 0 8px; font-weight: 800; font-size: 20px; color: var(--verde-esc); }
+  .premio ul, .premio ol { margin: 0; padding-left: 22px; }
+  .premio li { margin: 3px 0; }
+  .ilustr { font-size: 12px; color: var(--cinza); margin-top: 8px; }
+  .miniaturas { display: flex; gap: 8px; padding: 0 18px 4px; }
+  .miniaturas button { border: 2px solid var(--linha); border-radius: 10px; padding: 0; background: #fff; overflow: hidden; width: 64px; height: 64px; }
+  .miniaturas button.ativo { border-color: var(--verde); }
+  .miniaturas img { width: 100%; height: 100%; object-fit: cover; }
+  .filtro-pub { display: flex; align-items: center; gap: 10px; font-weight: 700; margin-bottom: 4px; }
+  .filtro-pub input { width: 22px; height: 22px; accent-color: var(--verde); }
+  .pix { background: var(--verde); color: #fff; border-radius: 20px; padding: 20px; }
+  .pix .chave { font-family: 'Anton', sans-serif; font-weight: 400; font-size: clamp(28px, 8vw, 44px); letter-spacing: 1px; word-break: break-all; margin: 6px 0 4px; color: var(--amarelo); }
+  .passos { counter-reset: p; list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }
+  .passos li { counter-increment: p; background: #fff; border-radius: 14px; padding: 14px 14px 14px 58px; position: relative; box-shadow: var(--sombra); }
+  .passos li::before { content: counter(p); position: absolute; left: 14px; top: 12px; width: 32px; height: 32px; border-radius: 50%; background: var(--amarelo); color: var(--verde-esc); font-weight: 800; display: flex; align-items: center; justify-content: center; }
+  .como p { margin: 0 0 10px; }
+  .rodape { background: var(--creme); border-top: 6px solid var(--verde); text-align: center; padding: 22px 16px 34px; color: var(--verde-esc); font-weight: 800; }
+  .ao-vivo { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--cinza); font-weight: 700; }
+  .ao-vivo i { width: 9px; height: 9px; border-radius: 50%; background: #9aa39e; }
+  .ao-vivo.on i { background: #1faa53; box-shadow: 0 0 0 0 rgba(31,170,83,.6); animation: pulso 2s infinite; }
+  @keyframes pulso { 0% { box-shadow: 0 0 0 0 rgba(31,170,83,.6); } 70% { box-shadow: 0 0 0 8px rgba(31,170,83,0); } 100% { box-shadow: 0 0 0 0 rgba(31,170,83,0); } }
+  .encerrado { background: var(--vendido); color: #fff; border-radius: 14px; padding: 14px; font-weight: 700; margin-bottom: 14px; text-align: center; }
+  .grade .pt { cursor: default; }
+</style>
+</head>
+<body>
+<header class="topo">
+  <h1 class="titulo-anton">Ação entre Amigos</h1>
+  <div class="espaco">Núcleo Cajueiro Pequenino</div>
+  <div class="preco">Cada ponto por apenas <em>R$ 15,00</em></div>
+  <div class="data" id="dataSorteio">Sorteio: 20/12/2026</div>
+</header>
+
+<div class="ganhadores oculto" id="ganhadores">
+  <h2>Resultado do sorteio</h2>
+  <div class="gan-lista" id="ganLista"></div>
+</div>
+
+<main class="wrap">
+  <section>
+    <h2 class="sec">Prêmios</h2>
+    <div class="premios">
+      <article class="premio">
+        <div class="foto"><img id="fotoDrone" src="img/drone.webp" alt="Drone KY102 com controle de tela, baterias e acessórios" width="800" height="800"><span class="selo">1º prêmio</span></div>
+        <div class="miniaturas">
+          <button class="ativo" data-src="img/drone.webp" aria-label="Foto 1 do drone"><img src="img/drone.webp" alt=""></button>
+          <button data-src="img/drone-ky102.webp" aria-label="Foto 2 do drone"><img src="img/drone-ky102.webp" alt=""></button>
+        </div>
+        <div class="txt">
+          <h3>Drone Obstacle Avoidance KY102</h3>
+          <ul>
+            <li>Câmera dupla HDR</li>
+            <li>Controle remoto com tela</li>
+            <li>Desvio de obstáculos 360°</li>
+            <li>Posicionamento por fluxo óptico</li>
+          </ul>
+        </div>
+      </article>
+      <article class="premio">
+        <div class="foto pedras"><img src="img/kit-pedras.webp" alt="Kit com dez pedras ornamentais brutas, lapidadas e roladas" width="530" height="274"><span class="selo">2º prêmio</span></div>
+        <div class="txt">
+          <h3>Kit de Pedras Ornamentais (10 itens)</h3>
+          <ol>
+            <li>Ametista bruta</li>
+            <li>Água-marinha bruta</li>
+            <li>Citrino bruto</li>
+            <li>Pirita bruta</li>
+            <li>Turmalina bruta</li>
+            <li>Água-marinha, ametista, citrino e ágata lapidadas</li>
+            <li>Safira, esmeralda, rubi e moissanita lapidadas</li>
+            <li>Citrino rolado</li>
+            <li>Cristal com rutilo lapidado</li>
+            <li>Hematita</li>
+          </ol>
+          <div class="ilustr">Imagens ilustrativas.</div>
+        </div>
+      </article>
+    </div>
+  </section>
+
+  <section id="secNumeros">
+    <h2 class="sec">Números</h2>
+    <div class="encerrado oculto" id="avisoEncerrado">Vendas encerradas. Concorrem ao sorteio apenas os números vendidos.</div>
+    <div class="contadores">
+      <div class="contador"><b id="cD">…</b><small>Disponíveis</small></div>
+      <div class="contador R"><b id="cR">…</b><small>Reservados</small></div>
+      <div class="contador V"><b id="cV">…</b><small>Vendidos</small></div>
+    </div>
+    <div class="barra" aria-hidden="true"><div class="bV" id="bV"></div><div class="bR" id="bR"></div></div>
+    <div class="legenda">
+      <span><i></i> Disponível</span><span><i class="R"></i> Reservado</span><span><i class="V"></i> Vendido</span>
+      <span class="ao-vivo" id="aoVivo"><i></i> <em id="aoVivoTxt" style="font-style:normal">Conectando…</em></span>
+    </div>
+    <label class="filtro-pub"><input type="checkbox" id="soDisp"> Mostrar só os disponíveis</label>
+    <div class="grade" id="grade" aria-label="Grade de números"></div>
+  </section>
+
+  <section>
+    <h2 class="sec">Como comprar</h2>
+    <ol class="passos">
+      <li>Escolha um ou mais números <b>disponíveis</b> (brancos) na grade acima.</li>
+      <li>Fale com a pessoa da organização que te enviou este link e diga quais números você quer. Eles ficam reservados para você.</li>
+      <li>Pague R$ 15,00 por número pelo PIX abaixo e envie o comprovante para quem te atendeu.</li>
+      <li>Quando o pagamento for confirmado, seu número aparece como <b>vendido</b> (cinza) e passa a concorrer.</li>
+    </ol>
+  </section>
+
+  <section>
+    <div class="pix">
+      <div class="espaco" style="font-size:13px">Chave PIX (CNPJ)</div>
+      <div class="chave" id="pixChave">10902689000101</div>
+      <div style="font-weight:700;margin-bottom:14px">CEBUDV, Núcleo Cajueiro Pequenino</div>
+      <button class="btn btn-amarelo btn-bloco" id="copiarPix">Copiar chave PIX</button>
+    </div>
+  </section>
+
+  <section class="como">
+    <h2 class="sec">Como funciona o sorteio</h2>
+    <div class="cartao">
+      <p>Concorrem <b>somente os números vendidos</b>, ou seja, com pagamento confirmado. Números apenas reservados ficam de fora.</p>
+      <p>No dia do sorteio, a organização encerra as vendas. A partir desse momento nenhum número pode mudar, e a lista de números concorrentes fica fechada.</p>
+      <p>O sorteio é feito neste próprio site, que escolhe um número ao acaso entre os concorrentes usando o gerador de números aleatórios de segurança do navegador. Todos os números vendidos têm exatamente a mesma chance.</p>
+      <p>Primeiro é sorteado o <b>drone</b>. Depois, o <b>kit de pedras</b> é sorteado entre os números que sobraram, então o mesmo número não ganha os dois prêmios.</p>
+      <p style="margin:0">Cada prêmio é sorteado uma única vez. O resultado fica registrado com data e hora e aparece aqui no topo da página.</p>
+    </div>
+  </section>
+</main>
+<footer class="rodape">
+  CEBUDV · Núcleo Cajueiro Pequenino
+  <div style="font-weight:500;font-size:13px;margin-top:6px;color:var(--cinza)">Esta página se atualiza sozinha.</div>
+</footer>
+<script type="module" src="publico.js"></script>
+</body>
+</html>

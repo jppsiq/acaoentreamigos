@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<title>Painel · Ação entre Amigos</title>
+<meta name="theme-color" content="#014a27">
+<link rel="icon" href="../img/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../estilo.css">
+<link rel="stylesheet" href="../painel.css">
+</head>
+<body>
+<header class="barra-topo">
+  <div class="marca"><b class="titulo-anton">Ação entre Amigos</b><small>Painel da organização</small></div>
+  <div class="quem" id="quem"></div>
+</header>
+
+<div id="telaCarregando" class="tela-centro"><div class="spinner"></div><p>Carregando…</p></div>
+
+<div id="telaLogin" class="tela-centro oculto">
+  <div class="cartao login">
+    <h1 class="titulo-anton">Painel da rifa</h1>
+    <p>Acesso restrito à organização. Entre com sua conta Google.</p>
+    <button class="btn btn-verde btn-bloco" id="btnEntrar">Entrar com Google</button>
+    <p class="dica">Se o login não abrir, toque nos três pontinhos e escolha “Abrir no Chrome” (ou no Safari, no iPhone).</p>
+  </div>
+</div>
+
+<div id="telaSemAcesso" class="tela-centro oculto">
+  <div class="cartao login">
+    <h1 class="titulo-anton">Acesso pendente</h1>
+    <p id="semAcessoQuem"></p>
+    <div id="semAcessoAcoes"></div>
+    <button class="btn btn-claro btn-bloco" data-sair style="margin-top:10px">Sair</button>
+  </div>
+</div>
+
+<div id="telaIniciar" class="tela-centro oculto">
+  <div class="cartao login">
+    <h1 class="titulo-anton">Iniciar a rifa</h1>
+    <p>Ainda não há pontos criados. Toque abaixo para criar os pontos de 001 a 350. Depois você pode aumentar a quantidade em Ajustes.</p>
+    <button class="btn btn-verde btn-bloco" id="btnIniciar">Criar 350 pontos</button>
+  </div>
+</div>
+
+<main id="app" class="oculto">
+  <!-- PONTOS -->
+  <section class="aba" id="aba-pontos">
+    <div class="avisoFechado oculto" id="avisoFechado">Vendas encerradas. Nenhum ponto pode ser alterado.</div>
+    <div class="resumo" id="resumo"></div>
+    <div class="por-admin" id="porAdmin"></div>
+    <div class="ferramentas">
+      <input type="search" id="busca" placeholder="Buscar número ou nome" autocomplete="off" inputmode="search">
+      <div class="chips" id="filtros">
+        <button data-f="todos" class="ativo">Todos</button>
+        <button data-f="D">Disponíveis</button>
+        <button data-f="R">Reservados</button>
+        <button data-f="V">Vendidos</button>
+        <button data-f="antigo">Reservas antigas</button>
+      </div>
+      <button class="btn btn-claro btn-bloco" id="btnSelecionar">Selecionar vários números</button>
+    </div>
+    <p class="contagem" id="contagem"></p>
+    <div class="grade" id="grade"></div>
+  </section>
+
+  <!-- COMPRADORES -->
+  <section class="aba oculto" id="aba-compradores">
+    <h2 class="sec">Compradores</h2>
+    <input type="search" id="buscaComp" placeholder="Buscar comprador" autocomplete="off">
+    <div id="listaComp"></div>
+  </section>
+
+  <!-- HISTÓRICO -->
+  <section class="aba oculto" id="aba-historico">
+    <h2 class="sec">Histórico de alterações</h2>
+    <div id="listaLog"></div>
+    <button class="btn btn-claro btn-bloco" id="maisLog">Carregar mais</button>
+  </section>
+
+  <!-- SORTEIO -->
+  <section class="aba oculto" id="aba-sorteio">
+    <h2 class="sec">Sorteio</h2>
+    <div id="sorteioConteudo"></div>
+    <div class="teste-box">
+      <div class="faixa-teste">MODO TESTE</div>
+      <p><b>Não grava nada</b> e não aparece na página pública. Use para treinar ou mostrar como funciona.</p>
+      <div id="testeConteudo"></div>
+    </div>
+  </section>
+
+  <!-- AJUSTES -->
+  <section class="aba oculto" id="aba-ajustes">
+    <h2 class="sec">Ajustes</h2>
+    <div class="cartao bloco">
+      <h3>Quantidade de pontos</h3>
+      <p class="ajuda" id="ajudaTotal"></p>
+      <div class="linha"><input type="number" id="inTotal" min="1" max="5000" inputmode="numeric"><button class="btn btn-verde" id="salvarTotal">Salvar</button></div>
+    </div>
+    <div class="cartao bloco">
+      <h3>Data do sorteio</h3>
+      <div class="linha"><input type="date" id="inData"><button class="btn btn-verde" id="salvarData">Salvar</button></div>
+    </div>
+    <div class="cartao bloco">
+      <h3>Reserva antiga</h3>
+      <p class="ajuda">Reservas com mais dias que isso ficam destacadas para lembrar de cobrar ou liberar.</p>
+      <div class="linha"><input type="number" id="inPrazo" min="1" max="60" inputmode="numeric"><span>dias</span><button class="btn btn-verde" id="salvarPrazo">Salvar</button></div>
+    </div>
+    <div class="cartao bloco">
+      <h3>Administradoras</h3>
+      <div id="listaAdmins"></div>
+      <h4 id="tituloPedidos">Pedidos de acesso</h4>
+      <div id="listaPedidos"></div>
+      <p class="ajuda">Para dar acesso a alguém: mande o link deste painel. A pessoa entra com Google e toca em “Solicitar acesso”. O pedido aparece aqui para aprovar.</p>
+    </div>
+    <div class="cartao bloco">
+      <h3>Backup</h3>
+      <p class="ajuda">Baixa uma planilha (abre no Excel ou Google Planilhas) com todos os pontos e dados.</p>
+      <button class="btn btn-verde btn-bloco" id="csvPontos">Baixar planilha dos pontos</button>
+      <button class="btn btn-claro btn-bloco" id="csvLog" style="margin-top:8px">Baixar histórico de alterações</button>
+    </div>
+    <div class="cartao bloco">
+      <h3>Página pública</h3>
+      <p class="ajuda">Link para divulgar. Não mostra nomes nem telefones.</p>
+      <div class="link-pub" id="linkPub"></div>
+      <button class="btn btn-claro btn-bloco" id="copiarLinkPub">Copiar link da página pública</button>
+    </div>
+    <button class="btn btn-perigo btn-bloco" data-sair>Sair da conta</button>
+  </section>
+</main>
+
+<!-- Barra de seleção múltipla -->
+<div class="barra-sel oculto" id="barraSel">
+  <div class="sel-info" id="selInfo"></div>
+  <div class="sel-acoes">
+    <button class="btn btn-claro btn-peq" id="selLimpar">Cancelar</button>
+    <button class="btn btn-amarelo btn-peq" id="selReservar">Reservar</button>
+    <button class="btn btn-escuro btn-peq" id="selVender">Vender</button>
+  </div>
+</div>
+
+<nav class="nav-inferior oculto" id="nav">
+  <button data-aba="pontos" class="ativo"><span>▦</span>Pontos</button>
+  <button data-aba="compradores"><span>☺</span>Compradores</button>
+  <button data-aba="historico"><span>↺</span>Histórico</button>
+  <button data-aba="sorteio"><span>★</span>Sorteio</button>
+  <button data-aba="ajustes"><span>⚙</span>Ajustes</button>
+</nav>
+
+<div class="fundo oculto" id="fundo"></div>
+<div class="folha oculto" id="folha" role="dialog" aria-modal="true"></div>
+<div class="sorteio-tela oculto" id="sorteioTela"></div>
+
+<script type="module" src="../painel.js"></script>
+</body>
+</html>
